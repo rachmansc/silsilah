@@ -9,9 +9,11 @@ import {
   Home,
   Link2,
   LogOut,
+  Pencil,
   Plus,
   Search,
   ShieldCheck,
+  Trash2,
   User as UserIcon,
   Users,
   Wallet,
@@ -127,6 +129,13 @@ export default function App() {
   const [newTreeName, setNewTreeName] = useState('');
   const [newTreeDesc, setNewTreeDesc] = useState('');
   const [newTreeVis, setNewTreeVis] = useState<TreeVisibility>('private');
+  const [editingTree, setEditingTree] = useState<FamilyTreeSummary | null>(null);
+  const [editTreeName, setEditTreeName] = useState('');
+  const [editTreeDesc, setEditTreeDesc] = useState('');
+  const [editTreeVis, setEditTreeVis] = useState<TreeVisibility>('private');
+  const [savingTreeEdit, setSavingTreeEdit] = useState(false);
+  const [deletingTree, setDeletingTree] = useState<FamilyTreeSummary | null>(null);
+  const [deletingTreeBusy, setDeletingTreeBusy] = useState(false);
   const [seedingDemo, setSeedingDemo] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -250,6 +259,64 @@ export default function App() {
       setSection((curr) => (curr === 'dashboard' ? 'tree' : curr));
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : 'Gagal membuat pohon keluarga.');
+    }
+  };
+
+  const openEditTree = (tree: FamilyTreeSummary) => {
+    setEditingTree(tree);
+    setEditTreeName(tree.name);
+    setEditTreeDesc(tree.description ?? '');
+    setEditTreeVis(tree.visibility);
+  };
+
+  const handleSaveEditTree = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTree || !editTreeName.trim()) return;
+    setSavingTreeEdit(true);
+    setGlobalError(null);
+    try {
+      await api.updateTree(editingTree.id, {
+        name: editTreeName.trim(),
+        description: editTreeDesc.trim(),
+        visibility: editTreeVis,
+      });
+      const targetId = editingTree.id;
+      setEditingTree(null);
+      await loadBootstrap(activeTreeId ?? targetId);
+      if (activeTreeId === targetId) {
+        await loadTreeDetail(targetId);
+      }
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Gagal memperbarui pohon silsilah.');
+    } finally {
+      setSavingTreeEdit(false);
+    }
+  };
+
+  const handleConfirmDeleteTree = async () => {
+    if (!deletingTree) return;
+    setDeletingTreeBusy(true);
+    setGlobalError(null);
+    try {
+      const deletedId = deletingTree.id;
+      await api.archiveTree(deletedId);
+      setDeletingTree(null);
+      if (editingTree?.id === deletedId) {
+        setEditingTree(null);
+      }
+      if (activeTreeId === deletedId) {
+        setActiveTreeId(null);
+        setTreeDetail(null);
+        setSelectedMember(null);
+        setSection('dashboard');
+        await loadBootstrap(null);
+      } else {
+        await loadBootstrap(activeTreeId);
+      }
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Gagal menghapus pohon silsilah.');
+    } finally {
+      setDeletingTreeBusy(false);
     }
   };
 
@@ -408,10 +475,36 @@ export default function App() {
 
             {/* Active Tree Switcher */}
             {trees.length > 0 && (
-              <div className="px-1">
-                <label className="block px-1 text-[11px] font-bold text-slate-400 mb-1">
-                  Pohon Aktif
-                </label>
+              <div className="px-1 space-y-2">
+                <div className="flex items-center justify-between px-1">
+                  <label className="block text-[11px] font-bold text-slate-400">
+                    Pohon Aktif
+                  </label>
+                  {activeTree && (activeTree.role === 'owner' || activeTree.role === 'admin') && (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditTree(activeTree)}
+                        title="Edit Pohon Silsilah"
+                        aria-label={`Edit pohon ${activeTree.name}`}
+                        className="flex h-6 w-6 items-center justify-center rounded-lg text-slate-500 hover:bg-[#edf4ff] hover:text-[#1d5fd1] transition-colors cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      {activeTree.role === 'owner' && (
+                        <button
+                          type="button"
+                          onClick={() => setDeletingTree(activeTree)}
+                          title="Hapus Pohon Silsilah"
+                          aria-label={`Hapus pohon ${activeTree.name}`}
+                          className="flex h-6 w-6 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
                 <select
                   value={activeTreeId ?? ''}
                   onChange={(e) => setActiveTreeId(Number(e.target.value))}
@@ -609,6 +702,8 @@ export default function App() {
                 await refreshActiveTree();
               }}
               onOpenCreateTree={() => setCreateTreeOpen(true)}
+              onEditTree={openEditTree}
+              onDeleteTree={(tree) => setDeletingTree(tree)}
               onSeedDemo={handleSeedDemo}
               seedingDemo={seedingDemo}
             />
@@ -705,6 +800,16 @@ export default function App() {
                   onOpenAddMember={() => setSection('members')}
                   onOpenAddRelationship={() => setSection('relationships')}
                   onSwitchToList={() => setSection('members')}
+                  onEditTree={
+                    treeDetail.tree.role === 'owner' || treeDetail.tree.role === 'admin'
+                      ? () => openEditTree(treeDetail.tree)
+                      : undefined
+                  }
+                  onDeleteTree={
+                    treeDetail.tree.role === 'owner'
+                      ? () => setDeletingTree(treeDetail.tree)
+                      : undefined
+                  }
                 />
               ) : section === 'members' ? (
                 <MembersDirectory
@@ -965,6 +1070,167 @@ export default function App() {
             </MagneticButton>
           </div>
         </form>
+      </SpringModal>
+
+      {/* Edit Family Tree Spring Modal */}
+      <SpringModal open={Boolean(editingTree)} onClose={() => setEditingTree(null)}>
+        {editingTree && (
+          <form onSubmit={handleSaveEditTree} className="p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-blue-100 pb-3">
+              <div>
+                <h2 className="text-base font-extrabold text-[#0f2444]">Edit Pohon Silsilah</h2>
+                <p className="text-xs text-slate-500">
+                  Ubah nama, deskripsi, atau pengaturan privasi pohon keluarga.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingTree(null)}
+                aria-label="Tutup edit pohon"
+                className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-600 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Nama Keluarga / Pohon *
+              </label>
+              <input
+                required
+                value={editTreeName}
+                onChange={(e) => setEditTreeName(e.target.value)}
+                placeholder="Contoh: Keluarga Besar Wijaya"
+                className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Deskripsi</label>
+              <textarea
+                rows={3}
+                value={editTreeDesc}
+                onChange={(e) => setEditTreeDesc(e.target.value)}
+                placeholder="Asal daerah, sejarah singkat, atau catatan keluarga..."
+                className="w-full rounded-xl border border-blue-100 bg-[#f8fbff] p-3 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Pengaturan Privasi
+              </label>
+              <select
+                value={editTreeVis}
+                onChange={(e) => setEditTreeVis(e.target.value as TreeVisibility)}
+                className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm"
+              >
+                <option value="private">Privat (Disarankan)</option>
+                <option value="members">Hanya Anggota Pohon</option>
+                <option value="public_limited">Publik Terbatas via Tautan</option>
+              </select>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-blue-50 pt-3">
+              {editingTree.role === 'owner' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = editingTree;
+                    setEditingTree(null);
+                    setDeletingTree(target);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Hapus Pohon
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingTree(null)}
+                  className="rounded-xl bg-slate-100 px-4 py-2 text-xs font-bold text-slate-700 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <MagneticButton
+                  type="submit"
+                  strength={4}
+                  disabled={savingTreeEdit}
+                  className="rounded-xl bg-[#1d5fd1] px-5 py-2 text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+                >
+                  {savingTreeEdit ? 'Menyimpan...' : 'Simpan Perubahan'}
+                </MagneticButton>
+              </div>
+            </div>
+          </form>
+        )}
+      </SpringModal>
+
+      {/* Delete Family Tree Confirmation Spring Modal */}
+      <SpringModal
+        open={Boolean(deletingTree)}
+        onClose={() => {
+          if (!deletingTreeBusy) setDeletingTree(null);
+        }}
+      >
+        {deletingTree && (
+          <div className="p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-rose-100 pb-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
+                  <Trash2 className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-extrabold text-[#0f2444]">
+                    Hapus Pohon Silsilah?
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Tindakan ini akan menghapus pohon dari daftar aktif.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={deletingTreeBusy}
+                onClick={() => setDeletingTree(null)}
+                aria-label="Tutup konfirmasi hapus"
+                className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-600 cursor-pointer disabled:opacity-50"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-rose-50/70 border border-rose-100 p-4 space-y-1">
+              <p className="text-sm font-extrabold text-rose-900">{deletingTree.name}</p>
+              <p className="text-xs text-rose-700/90">
+                {deletingTree.memberCount} anggota · {deletingTree.generationCount} generasi akan
+                diarsipkan dan tidak lagi tampil bagi Anda maupun kolaborator.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deletingTreeBusy}
+                onClick={() => setDeletingTree(null)}
+                className="rounded-xl bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-700 cursor-pointer disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <MagneticButton
+                type="button"
+                strength={4}
+                disabled={deletingTreeBusy}
+                onClick={handleConfirmDeleteTree}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-rose-700 cursor-pointer disabled:opacity-60"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {deletingTreeBusy ? 'Menghapus...' : 'Ya, Hapus Pohon'}
+              </MagneticButton>
+            </div>
+          </div>
+        )}
       </SpringModal>
 
       {/* Notifications / Recent Activity Spring Drawer */}

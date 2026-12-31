@@ -5,8 +5,10 @@ import {
   Focus,
   List,
   Maximize2,
+  Pencil,
   Plus,
   Printer,
+  Trash2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -29,6 +31,8 @@ interface FamilyTreeCanvasProps {
   onOpenAddMember: () => void;
   onOpenAddRelationship: () => void;
   onSwitchToList: () => void;
+  onEditTree?: () => void;
+  onDeleteTree?: () => void;
 }
 
 const NODE_W = 204;
@@ -48,8 +52,11 @@ export function FamilyTreeCanvas({
   onOpenAddMember,
   onOpenAddRelationship,
   onSwitchToList,
+  onEditTree,
+  onDeleteTree,
 }: FamilyTreeCanvasProps) {
   const canEdit = role !== 'viewer';
+  const canManageTree = role === 'owner' || role === 'admin';
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
@@ -298,16 +305,38 @@ export function FamilyTreeCanvas({
           Mulai dengan menambahkan anggota pertama (misalnya kakek/nenek atau orang tua), lalu
           hubungkan dengan pasangan dan anak-anaknya.
         </p>
-        {canEdit && (
-          <button
-            type="button"
-            onClick={onOpenAddMember}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#1d5fd1] px-5 py-3 text-sm font-bold text-white hover:bg-[#174eb0] cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            Tambah Anggota Pertama
-          </button>
-        )}
+        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+          {canEdit && (
+            <button
+              type="button"
+              onClick={onOpenAddMember}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#1d5fd1] px-5 py-3 text-sm font-bold text-white hover:bg-[#174eb0] cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Tambah Anggota Pertama
+            </button>
+          )}
+          {canManageTree && onEditTree && (
+            <button
+              type="button"
+              onClick={onEditTree}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#edf4ff] px-4 py-3 text-sm font-bold text-[#143466] hover:bg-[#dce9ff] cursor-pointer"
+            >
+              <Pencil className="h-4 w-4" />
+              Edit Pohon
+            </button>
+          )}
+          {role === 'owner' && onDeleteTree && (
+            <button
+              type="button"
+              onClick={onDeleteTree}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+            >
+              <Trash2 className="h-4 w-4" />
+              Hapus Pohon
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -448,6 +477,28 @@ export function FamilyTreeCanvas({
                 Anggota
               </button>
             </>
+          )}
+          {canManageTree && onEditTree && (
+            <button
+              type="button"
+              onClick={onEditTree}
+              title="Edit Pohon Silsilah"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#edf4ff] px-3.5 text-xs font-bold text-[#143466] hover:bg-[#dce9ff] cursor-pointer whitespace-nowrap"
+            >
+              <Pencil className="h-4 w-4" />
+              Edit Pohon
+            </button>
+          )}
+          {role === 'owner' && onDeleteTree && (
+            <button
+              type="button"
+              onClick={onDeleteTree}
+              title="Hapus Pohon Silsilah"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-rose-50 px-3.5 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer whitespace-nowrap"
+            >
+              <Trash2 className="h-4 w-4" />
+              Hapus Pohon
+            </button>
           )}
         </div>
       </div>

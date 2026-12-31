@@ -9,19 +9,60 @@ import {
   signInWithRedirect,
   signOut,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+} from 'firebase/firestore';
 import bundledFirebaseConfig from '../../firebase-applet-config.json';
 
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || bundledFirebaseConfig.apiKey,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || bundledFirebaseConfig.authDomain,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || bundledFirebaseConfig.projectId,
-  storageBucket:
-    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || bundledFirebaseConfig.storageBucket,
-  messagingSenderId:
-    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || bundledFirebaseConfig.messagingSenderId,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || bundledFirebaseConfig.appId,
-};
+const readEnv = (value: string | undefined): string =>
+  typeof value === 'string' ? value.trim() : '';
+
+const isValidApiKey = (v: string) => /^AIza[0-9A-Za-z_-]{20,}$/.test(v);
+const isValidDomain = (v: string) => /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(v);
+const isValidSenderId = (v: string) => /^\d{6,}$/.test(v);
+const isValidAppId = (v: string) => /^\d+:\d+:web:[0-9a-f]+$/i.test(v);
+
+const envProjectId = readEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID);
+const envApiKey = readEnv(import.meta.env.VITE_FIREBASE_API_KEY);
+const envAuthDomain = readEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN);
+const envStorageBucket = readEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET);
+const envMessagingSenderId = readEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID);
+const envAppId = readEnv(import.meta.env.VITE_FIREBASE_APP_ID);
+const envDatabaseId = readEnv(import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID);
+
+const useCustomProjectEnv =
+  Boolean(envProjectId) &&
+  envProjectId !== bundledFirebaseConfig.projectId &&
+  isValidApiKey(envApiKey) &&
+  isValidDomain(envAuthDomain) &&
+  isValidAppId(envAppId);
+
+const firebaseConfig = useCustomProjectEnv
+  ? {
+      apiKey: envApiKey,
+      authDomain: envAuthDomain,
+      projectId: envProjectId,
+      storageBucket: isValidDomain(envStorageBucket)
+        ? envStorageBucket
+        : `${envProjectId}.firebasestorage.app`,
+      messagingSenderId: isValidSenderId(envMessagingSenderId) ? envMessagingSenderId : '',
+      appId: envAppId,
+    }
+  : {
+      apiKey: isValidApiKey(envApiKey) ? envApiKey : bundledFirebaseConfig.apiKey,
+      authDomain: isValidDomain(envAuthDomain) ? envAuthDomain : bundledFirebaseConfig.authDomain,
+      projectId: bundledFirebaseConfig.projectId,
+      storageBucket: isValidDomain(envStorageBucket)
+        ? envStorageBucket
+        : bundledFirebaseConfig.storageBucket,
+      messagingSenderId: isValidSenderId(envMessagingSenderId)
+        ? envMessagingSenderId
+        : bundledFirebaseConfig.messagingSenderId,
+      appId: isValidAppId(envAppId) ? envAppId : bundledFirebaseConfig.appId,
+    };
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
@@ -29,22 +70,49 @@ setPersistence(auth, browserLocalPersistence).catch(() => {
   // Fallback to default persistence if browser blocks local persistence
 });
 
-const firestoreDatabaseId =
-  import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
-  (firebaseConfig.projectId === bundledFirebaseConfig.projectId
-    ? bundledFirebaseConfig.firestoreDatabaseId
-    : undefined);
+const firestoreDatabaseId = useCustomProjectEnv
+  ? envDatabaseId && envDatabaseId !== envProjectId
+    ? envDatabaseId
+    : undefined
+  : envDatabaseId && envDatabaseId !== firebaseConfig.projectId
+    ? envDatabaseId
+    : bundledFirebaseConfig.firestoreDatabaseId;
 
-export const db = firestoreDatabaseId
-  ? getFirestore(app, firestoreDatabaseId)
-  : getFirestore(app);
+function createFirestoreInstance() {
+  if (typeof window !== 'undefined') {
+    try {
+      return firestoreDatabaseId
+        ? initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, firestoreDatabaseId)
+        : initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+    } catch {
+      // Fall back to existing Firestore instance on hot reload / duplicate init
+    }
+  }
+  return firestoreDatabaseId ? getFirestore(app, firestoreDatabaseId) : getFirestore(app);
+}
+
+export const db = createFirestoreInstance();
 
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      // Retry once after long-polling auto-detection / network wake-up finishes
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return;
+      }
+      try {
+        await getDocFromServer(doc(db, 'test', 'connection'));
+      } catch (retryError) {
+        if (retryError instanceof Error && retryError.message.includes('the client is offline')) {
+          console.error('Please check your Firebase configuration.');
+        }
+      }
     }
   }
 }

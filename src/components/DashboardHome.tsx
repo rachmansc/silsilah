@@ -13,10 +13,12 @@ import {
   Image as ImageIcon,
   Link2,
   Lock,
+  Pencil,
   Plus,
   ShieldCheck,
   Sparkles,
   Star,
+  Trash2,
   Users,
   Wallet,
   X,
@@ -71,6 +73,8 @@ interface DashboardHomeProps {
   onSelectArisan: (groupId: number) => void;
   onToggleStoryHighlight: (storyId: number, isHighlighted: boolean) => Promise<void>;
   onOpenCreateTree: () => void;
+  onEditTree: (tree: FamilyTreeSummary) => void;
+  onDeleteTree: (tree: FamilyTreeSummary) => void;
   onSeedDemo: () => Promise<void>;
   seedingDemo: boolean;
 }
@@ -103,6 +107,8 @@ export function DashboardHome({
   onSelectArisan,
   onToggleStoryHighlight,
   onOpenCreateTree,
+  onEditTree,
+  onDeleteTree,
   onSeedDemo,
   seedingDemo,
 }: DashboardHomeProps) {
@@ -516,9 +522,41 @@ export function DashboardHome({
                     className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full bg-white/10 blur-xl"
                   />
                   <div className="flex items-start justify-between gap-2">
-                    <p className="truncate text-base font-extrabold">{tree.name}</p>
-                    {tree.visibility === 'private' && (
-                      <Lock className="h-4 w-4 shrink-0 text-amber-300" />
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <p className="truncate text-base font-extrabold">{tree.name}</p>
+                      {tree.visibility === 'private' && (
+                        <Lock className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      )}
+                    </div>
+                    {(tree.role === 'owner' || tree.role === 'admin') && (
+                      <div className="relative z-10 flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onEditTree(tree);
+                          }}
+                          title="Edit Pohon Silsilah"
+                          aria-label={`Edit pohon ${tree.name}`}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/15 text-white hover:bg-white/25 transition-colors cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        {tree.role === 'owner' && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteTree(tree);
+                            }}
+                            title="Hapus Pohon Silsilah"
+                            aria-label={`Hapus pohon ${tree.name}`}
+                            className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/15 text-rose-200 hover:bg-rose-500/80 hover:text-white transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                   <p className="mt-0.5 text-xs text-blue-100/90 font-mono-num">
