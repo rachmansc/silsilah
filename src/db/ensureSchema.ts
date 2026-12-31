@@ -1,4 +1,4 @@
-import { isDatabaseConfigured, pool } from './index.ts';
+import { isDatabaseConfigured, pool } from './index.js';
 
 let schemaReadyPromise: Promise<void> | null = null;
 

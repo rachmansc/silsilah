@@ -28,6 +28,15 @@ async function parseJson<T>(res: Response): Promise<T> {
     staticHostFallback = true;
     throw new StaticHostError();
   }
+  if (!contentType.includes('application/json')) {
+    const rawText = await res.text().catch(() => '');
+    const snippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+    throw new Error(
+      snippet
+        ? `Server API mengembalikan kesalahan (${res.status}): ${snippet}`
+        : `Server API tidak merespons dengan benar (${res.status}). Pastikan database PostgreSQL dan deployment API aktif.`,
+    );
+  }
   const data = await res.json().catch(() => ({}));
   if (res.status === 503 && data?.code === 'DB_NOT_CONFIGURED') {
     staticHostFallback = true;

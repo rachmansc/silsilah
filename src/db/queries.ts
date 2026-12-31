@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db } from './index.js';
 import {
   arisanCashTransactions,
   arisanGroups,
@@ -14,7 +14,7 @@ import {
   familyTreeMembers,
   familyTrees,
   users,
-} from './schema.ts';
+} from './schema.js';
 import type {
   ArisanGroupDetail,
   ArisanGroupSummary,
@@ -25,7 +25,7 @@ import type {
   PublicTreePayload,
   TreeDetailPayload,
   TreeRole,
-} from '../types/domain.ts';
+} from '../types/domain.js';
 
 export class AppError extends Error {
   statusCode: number;

@@ -1,8 +1,8 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { isDatabaseConfigured } from '../db/index.ts';
-import { ensureSchemaReady } from '../db/ensureSchema.ts';
-import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
+import { isDatabaseConfigured } from '../db/index.js';
+import { ensureSchemaReady } from '../db/ensureSchema.js';
+import { requireAuth, type AuthRequest } from '../middleware/auth.js';
 import {
   AppError,
   addArisanMember,
@@ -37,7 +37,7 @@ import {
   updateFamilyTree,
   updateMember,
   updateUserProfile,
-} from '../db/queries.ts';
+} from '../db/queries.js';
 
 function handleError(res: Response, error: unknown) {
   if (error instanceof AppError) {
@@ -82,7 +82,7 @@ async function ensureDatabaseMiddleware(req: Request, res: Response, next: NextF
 export function createApp() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '8mb' }));
 
   app.use('/api', ensureDatabaseMiddleware);
 
@@ -586,6 +586,23 @@ export function createApp() {
     } catch (error) {
       handleError(res, error);
     }
+  });
+
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+  });
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (
+      typeof err === 'object' &&
+      err !== null &&
+      'type' in err &&
+      (err as { type?: string }).type === 'entity.too.large'
+    ) {
+      res.status(413).json({ error: 'Ukuran data atau gambar terlalu besar (maksimal 8 MB).' });
+      return;
+    }
+    handleError(res, err);
   });
 
   return app;
