@@ -800,6 +800,70 @@ export default function App() {
                   onOpenAddMember={() => setSection('members')}
                   onOpenAddRelationship={() => setSection('relationships')}
                   onSwitchToList={() => setSection('members')}
+                  onQuickAddRelative={async (payload) => {
+                    let targetMemberId = payload.existingMemberId;
+                    if (payload.mode === 'new' && payload.newMember) {
+                      const created = await api.createMember(treeDetail.tree.id, {
+                        fullName: payload.newMember.fullName,
+                        gender: payload.newMember.gender,
+                        birthDate: payload.newMember.birthDate,
+                        isLiving: payload.newMember.isLiving,
+                        branchName: payload.newMember.branchName,
+                        privacyLevel: 'family',
+                        dataStatus: 'confirmed',
+                      });
+                      targetMemberId = created.member.id;
+                    }
+                    if (!targetMemberId) {
+                      throw new Error('Anggota yang akan dihubungkan tidak ditemukan.');
+                    }
+
+                    if (payload.kind === 'parent') {
+                      await api.createRelationship(treeDetail.tree.id, {
+                        fromMemberId: targetMemberId,
+                        toMemberId: payload.anchorMemberId,
+                        relationshipType: 'parent_child',
+                        subtype: payload.subtype || 'biological',
+                      });
+                      if (payload.alsoLinkMemberId) {
+                        await api
+                          .createRelationship(treeDetail.tree.id, {
+                            fromMemberId: payload.alsoLinkMemberId,
+                            toMemberId: targetMemberId,
+                            relationshipType: 'partner',
+                            subtype: 'married',
+                          })
+                          .catch(() => undefined);
+                      }
+                    } else if (payload.kind === 'partner') {
+                      await api.createRelationship(treeDetail.tree.id, {
+                        fromMemberId: payload.anchorMemberId,
+                        toMemberId: targetMemberId,
+                        relationshipType: 'partner',
+                        subtype: payload.subtype || 'married',
+                        startDate: payload.startDate || '',
+                      });
+                    } else {
+                      await api.createRelationship(treeDetail.tree.id, {
+                        fromMemberId: payload.anchorMemberId,
+                        toMemberId: targetMemberId,
+                        relationshipType: 'parent_child',
+                        subtype: payload.subtype || 'biological',
+                      });
+                      if (payload.alsoLinkMemberId) {
+                        await api
+                          .createRelationship(treeDetail.tree.id, {
+                            fromMemberId: payload.alsoLinkMemberId,
+                            toMemberId: targetMemberId,
+                            relationshipType: 'parent_child',
+                            subtype: payload.subtype || 'biological',
+                          })
+                          .catch(() => undefined);
+                      }
+                    }
+
+                    await refreshActiveTree();
+                  }}
                   onEditTree={
                     treeDetail.tree.role === 'owner' || treeDetail.tree.role === 'admin'
                       ? () => openEditTree(treeDetail.tree)

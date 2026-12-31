@@ -1,14 +1,19 @@
 import { useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Download,
   Eye,
   Focus,
+  Heart,
   List,
   Maximize2,
   Pencil,
   Plus,
   Printer,
   Trash2,
+  UserPlus,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -20,6 +25,26 @@ import {
   getInitials,
   getLineageIds,
 } from '../utils/kinship.ts';
+import { MagneticButton, SpringModal } from './motion/MotionPrimitives.tsx';
+
+export type QuickRelativeKind = 'parent' | 'partner' | 'child';
+
+export interface QuickAddRelativePayload {
+  anchorMemberId: number;
+  kind: QuickRelativeKind;
+  mode: 'new' | 'existing';
+  existingMemberId?: number;
+  newMember?: {
+    fullName: string;
+    gender: string;
+    birthDate: string;
+    isLiving: boolean;
+    branchName: string;
+  };
+  subtype: string;
+  startDate?: string;
+  alsoLinkMemberId?: number | null;
+}
 
 interface FamilyTreeCanvasProps {
   treeName: string;
@@ -31,6 +56,7 @@ interface FamilyTreeCanvasProps {
   onOpenAddMember: () => void;
   onOpenAddRelationship: () => void;
   onSwitchToList: () => void;
+  onQuickAddRelative?: (payload: QuickAddRelativePayload) => Promise<void>;
   onEditTree?: () => void;
   onDeleteTree?: () => void;
 }
@@ -52,6 +78,7 @@ export function FamilyTreeCanvas({
   onOpenAddMember,
   onOpenAddRelationship,
   onSwitchToList,
+  onQuickAddRelative,
   onEditTree,
   onDeleteTree,
 }: FamilyTreeCanvasProps) {
@@ -65,6 +92,23 @@ export function FamilyTreeCanvas({
   const [focusMode, setFocusMode] = useState<'both' | 'ancestors' | 'descendants'>('both');
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [genFilter, setGenFilter] = useState<string>('all');
+
+  // Inline Quick-Add Relative menu & modal right on the tree canvas
+  const [openMenuMemberId, setOpenMenuMemberId] = useState<number | null>(null);
+  const [quickAnchor, setQuickAnchor] = useState<FamilyMember | null>(null);
+  const [quickKind, setQuickKind] = useState<QuickRelativeKind>('child');
+  const [quickMode, setQuickMode] = useState<'new' | 'existing'>('new');
+  const [quickExistingId, setQuickExistingId] = useState<string>('');
+  const [quickFullName, setQuickFullName] = useState('');
+  const [quickGender, setQuickGender] = useState('male');
+  const [quickBirthDate, setQuickBirthDate] = useState('');
+  const [quickIsLiving, setQuickIsLiving] = useState(true);
+  const [quickBranchName, setQuickBranchName] = useState('');
+  const [quickSubtype, setQuickSubtype] = useState('biological');
+  const [quickStartDate, setQuickStartDate] = useState('');
+  const [quickAlsoLink, setQuickAlsoLink] = useState(true);
+  const [quickSaving, setQuickSaving] = useState(false);
+  const [quickError, setQuickError] = useState<string | null>(null);
 
   const activeMembers = useMemo(() => members.filter((m) => !m.archivedAt), [members]);
 
@@ -173,9 +217,115 @@ export function FamilyTreeCanvas({
   }, [genMap, relationships, visibleMembers]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button')) return;
+    if ((e.target as HTMLElement).closest('button, [data-no-pan]')) return;
+    setOpenMenuMemberId(null);
     setDragging(true);
     dragStart.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
+  };
+
+  // Detect smart companion member for automatic dual-linking (active partner when adding child, or single parent when adding second parent)
+  const companionMember = useMemo(() => {
+    if (!quickAnchor) return null;
+    if (quickKind === 'child') {
+      const partnerRel = relationships.find(
+        (r) =>
+          r.relationshipType === 'partner' &&
+          r.subtype !== 'divorced' &&
+          (r.fromMemberId === quickAnchor.id || r.toMemberId === quickAnchor.id),
+      );
+      if (!partnerRel) return null;
+      const partnerId =
+        partnerRel.fromMemberId === quickAnchor.id
+          ? partnerRel.toMemberId
+          : partnerRel.fromMemberId;
+      return activeMembers.find((m) => m.id === partnerId) ?? null;
+    }
+    if (quickKind === 'parent') {
+      const existingParents = relationships.filter(
+        (r) => r.relationshipType === 'parent_child' && r.toMemberId === quickAnchor.id,
+      );
+      if (existingParents.length === 1) {
+        return activeMembers.find((m) => m.id === existingParents[0].fromMemberId) ?? null;
+      }
+    }
+    return null;
+  }, [activeMembers, quickAnchor, quickKind, relationships]);
+
+  const existingCandidates = useMemo(() => {
+    if (!quickAnchor) return [];
+    return activeMembers.filter((m) => m.id !== quickAnchor.id);
+  }, [activeMembers, quickAnchor]);
+
+  const openQuickAdd = (member: FamilyMember, kind: QuickRelativeKind) => {
+    setOpenMenuMemberId(null);
+    setQuickAnchor(member);
+    setQuickKind(kind);
+    setQuickMode('new');
+    setQuickExistingId('');
+    setQuickFullName('');
+    setQuickGender(
+      kind === 'partner'
+        ? member.gender === 'male'
+          ? 'female'
+          : 'male'
+        : 'male',
+    );
+    setQuickBirthDate('');
+    setQuickIsLiving(true);
+    setQuickBranchName(member.branchName || '');
+    setQuickSubtype(kind === 'partner' ? 'married' : 'biological');
+    setQuickStartDate('');
+    setQuickAlsoLink(true);
+    setQuickError(null);
+  };
+
+  const switchQuickKind = (nextKind: QuickRelativeKind) => {
+    setQuickKind(nextKind);
+    setQuickSubtype(nextKind === 'partner' ? 'married' : 'biological');
+    setQuickError(null);
+  };
+
+  const handleSubmitQuickAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickAnchor || !onQuickAddRelative) return;
+    if (quickMode === 'new' && !quickFullName.trim()) {
+      setQuickError('Nama lengkap anggota baru wajib diisi.');
+      return;
+    }
+    if (quickMode === 'existing' && !quickExistingId) {
+      setQuickError('Pilih anggota yang ingin dihubungkan.');
+      return;
+    }
+    setQuickSaving(true);
+    setQuickError(null);
+    try {
+      await onQuickAddRelative({
+        anchorMemberId: quickAnchor.id,
+        kind: quickKind,
+        mode: quickMode,
+        existingMemberId: quickMode === 'existing' ? Number(quickExistingId) : undefined,
+        newMember:
+          quickMode === 'new'
+            ? {
+                fullName: quickFullName.trim(),
+                gender: quickGender,
+                birthDate: quickBirthDate.trim(),
+                isLiving: quickIsLiving,
+                branchName: quickBranchName.trim(),
+              }
+            : undefined,
+        subtype: quickSubtype,
+        startDate: quickKind === 'partner' ? quickStartDate.trim() : undefined,
+        alsoLinkMemberId: quickAlsoLink && companionMember ? companionMember.id : null,
+      });
+      setQuickAnchor(null);
+    } catch (err) {
+      setQuickError(
+        err instanceof Error ? err.message : 'Gagal menambahkan anggota dan relasi.',
+      );
+    } finally {
+      setQuickSaving(false);
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -639,75 +789,166 @@ export function FamilyTreeCanvas({
             </div>
           ))}
 
-          {/* Member Nodes */}
+          {/* Member Nodes with Direct Quick-Add Relative (+ Orang Tua / Pasangan / Anak) */}
           {visibleMembers.map((m) => {
             const p = layout.pos.get(m.id);
             if (!p) return null;
             const isFocused = focusMemberId === m.id;
+            const menuOpen = openMenuMemberId === m.id;
             return (
-              <button
+              <div
                 key={m.id}
-                type="button"
-                onClick={() => onSelectMember(m)}
                 style={{ left: p.x, top: p.y, width: NODE_W, height: NODE_H }}
-                className={`group absolute flex items-center gap-3 rounded-2xl px-3.5 text-left transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer ${
-                  isFocused
-                    ? 'bg-[#0f274a] text-white ring-2 ring-[#3b82f6] shadow-lg'
-                    : m.isLiving
-                      ? 'bg-white text-[#0f2444] border border-blue-200/90 shadow-xs'
-                      : 'bg-[#f1f5fb] text-[#1e293b] border border-slate-300/90'
-                }`}
+                className={`absolute ${menuOpen ? 'z-30' : 'z-10 hover:z-20'}`}
               >
-                {m.profilePhotoUrl ? (
-                  <img
-                    src={m.profilePhotoUrl}
-                    alt={m.fullName}
-                    referrerPolicy="no-referrer"
-                    className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-blue-100"
-                  />
-                ) : (
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onSelectMember(m)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectMember(m);
+                    }
+                  }}
+                  className={`group flex h-full w-full items-center gap-2.5 rounded-2xl px-3 text-left transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer ${
+                    isFocused
+                      ? 'bg-[#0f274a] text-white ring-2 ring-[#3b82f6] shadow-lg'
+                      : m.isLiving
+                        ? 'bg-white text-[#0f2444] border border-blue-200/90 shadow-xs'
+                        : 'bg-[#f1f5fb] text-[#1e293b] border border-slate-300/90'
+                  }`}
+                >
+                  {m.profilePhotoUrl ? (
+                    <img
+                      src={m.profilePhotoUrl}
+                      alt={m.fullName}
+                      referrerPolicy="no-referrer"
+                      className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-blue-100"
+                    />
+                  ) : (
+                    <div
+                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xs font-extrabold ${
+                        isFocused
+                          ? 'bg-[#2563eb] text-white'
+                          : m.gender === 'female'
+                            ? 'bg-sky-100 text-[#144380]'
+                            : 'bg-[#dce9ff] text-[#102d59]'
+                      }`}
+                    >
+                      {getInitials(m.fullName)}
+                    </div>
+                  )}
+
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-extrabold">{m.fullName}</p>
+                    <p
+                      className={`mt-0.5 truncate text-[11px] font-mono-num ${
+                        isFocused ? 'text-blue-200' : 'text-slate-500'
+                      }`}
+                    >
+                      {formatLifespan(m, privacyMaskLiving)}
+                    </p>
+                    <p
+                      className={`mt-1 truncate text-[10px] font-semibold ${
+                        isFocused ? 'text-emerald-300' : 'text-[#1d5fd1]'
+                      }`}
+                    >
+                      Gen {p.gen}
+                      {m.branchName ? ` · ${m.branchName}` : ''}
+                      {m.dataStatus === 'estimated'
+                        ? ' · Perkiraan'
+                        : m.dataStatus === 'unknown'
+                          ? ' · Belum lengkap'
+                          : ''}
+                    </p>
+                  </div>
+
+                  {canEdit && onQuickAddRelative ? (
+                    <button
+                      type="button"
+                      data-no-pan="true"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenMenuMemberId((curr) => (curr === m.id ? null : m.id));
+                      }}
+                      title={`Tambah orang tua, pasangan, atau anak dari ${m.fullName}`}
+                      aria-label={`Tambah kerabat untuk ${m.fullName}`}
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl transition-all cursor-pointer ${
+                        menuOpen
+                          ? 'bg-[#1d5fd1] text-white shadow-sm rotate-45'
+                          : isFocused
+                            ? 'bg-white/15 text-white hover:bg-[#2563eb]'
+                            : 'bg-[#edf4ff] text-[#1d5fd1] hover:bg-[#1d5fd1] hover:text-white'
+                      }`}
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  ) : (
+                    <Eye
+                      className={`h-3.5 w-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 ${
+                        isFocused ? 'text-blue-200' : 'text-slate-400'
+                      }`}
+                    />
+                  )}
+                </div>
+
+                {/* Floating Quick-Add Relative Popover anchored to this Member Node */}
+                {menuOpen && canEdit && onQuickAddRelative && (
                   <div
-                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xs font-extrabold ${
-                      isFocused
-                        ? 'bg-[#2563eb] text-white'
-                        : m.gender === 'female'
-                          ? 'bg-sky-100 text-[#144380]'
-                          : 'bg-[#dce9ff] text-[#102d59]'
-                    }`}
+                    data-no-pan="true"
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute left-1/2 top-full z-40 mt-2 w-52 -translate-x-1/2 rounded-2xl border border-blue-100 bg-white/95 p-2 shadow-xl shadow-blue-950/15 backdrop-blur-md space-y-1"
                   >
-                    {getInitials(m.fullName)}
+                    <p className="px-2 py-1 text-[10px] font-bold text-slate-400 truncate">
+                      Tambah kerabat {m.fullName}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => openQuickAdd(m, 'parent')}
+                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-bold text-[#0f2444] hover:bg-[#edf4ff] hover:text-[#1d5fd1] transition-colors cursor-pointer"
+                    >
+                      <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-blue-50 text-[#1d5fd1]">
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </span>
+                      <span>+ Tambah Orang Tua</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openQuickAdd(m, 'partner')}
+                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-bold text-[#0f2444] hover:bg-emerald-50 hover:text-emerald-700 transition-colors cursor-pointer"
+                    >
+                      <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                        <Heart className="h-3.5 w-3.5" />
+                      </span>
+                      <span>+ Tambah Pasangan</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openQuickAdd(m, 'child')}
+                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-bold text-[#0f2444] hover:bg-sky-50 hover:text-sky-700 transition-colors cursor-pointer"
+                    >
+                      <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-sky-50 text-sky-600">
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </span>
+                      <span>+ Tambah Anak</span>
+                    </button>
+                    <div className="border-t border-blue-50 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenMenuMemberId(null);
+                          onSelectMember(m);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-50 hover:text-[#0f2444] cursor-pointer"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>Lihat / Edit Profil</span>
+                      </button>
+                    </div>
                   </div>
                 )}
-
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-extrabold">{m.fullName}</p>
-                  <p
-                    className={`mt-0.5 truncate text-[11px] font-mono-num ${
-                      isFocused ? 'text-blue-200' : 'text-slate-500'
-                    }`}
-                  >
-                    {formatLifespan(m, privacyMaskLiving)}
-                  </p>
-                  <p
-                    className={`mt-1 truncate text-[10px] font-semibold ${
-                      isFocused ? 'text-emerald-300' : 'text-[#1d5fd1]'
-                    }`}
-                  >
-                    Gen {p.gen}
-                    {m.branchName ? ` · ${m.branchName}` : ''}
-                    {m.dataStatus === 'estimated'
-                      ? ' · Perkiraan'
-                      : m.dataStatus === 'unknown'
-                        ? ' · Belum lengkap'
-                        : ''}
-                  </p>
-                </div>
-                <Eye
-                  className={`h-3.5 w-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 ${
-                    isFocused ? 'text-blue-200' : 'text-slate-400'
-                  }`}
-                />
-              </button>
+              </div>
             );
           })}
         </div>
@@ -736,7 +977,308 @@ export function FamilyTreeCanvas({
           <span className="h-0.5 w-6 border-t-2 border-dashed border-slate-400" />
           <span>Pasangan (Berakhir)</span>
         </span>
+        {canEdit && onQuickAddRelative && (
+          <span className="ml-auto text-[11px] font-semibold text-[#1d5fd1]">
+            Tip: Klik tombol + pada kartu anggota untuk menambah Orang Tua, Pasangan, atau Anak langsung.
+          </span>
+        )}
       </div>
+
+      {/* Direct Quick-Add Relative Spring Modal */}
+      <SpringModal
+        open={Boolean(quickAnchor)}
+        onClose={() => {
+          if (!quickSaving) setQuickAnchor(null);
+        }}
+        maxWidthClass="max-w-lg"
+      >
+        {quickAnchor && (
+          <form onSubmit={handleSubmitQuickAdd} className="max-h-[88vh] overflow-y-auto p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-blue-100 pb-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#edf4ff] text-[#1d5fd1]">
+                  <UserPlus className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="truncate text-base font-extrabold text-[#0f2444]">
+                    Tambah{' '}
+                    {quickKind === 'parent'
+                      ? 'Orang Tua'
+                      : quickKind === 'partner'
+                        ? 'Pasangan'
+                        : 'Anak'}
+                  </h2>
+                  <p className="truncate text-xs text-slate-500">
+                    Terhubung langsung dengan <strong className="text-[#0f2444]">{quickAnchor.fullName}</strong>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={quickSaving}
+                onClick={() => setQuickAnchor(null)}
+                aria-label="Tutup form tambah kerabat"
+                className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-600 cursor-pointer disabled:opacity-50"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Relation Kind Switcher */}
+            <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-[#edf4ff] p-1">
+              {(
+                [
+                  { id: 'parent' as const, label: 'Orang Tua', icon: ArrowUp },
+                  { id: 'partner' as const, label: 'Pasangan', icon: Heart },
+                  { id: 'child' as const, label: 'Anak', icon: ArrowDown },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const active = quickKind === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => switchQuickKind(tab.id)}
+                    className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[#143466] text-white shadow-xs'
+                        : 'text-[#143466] hover:bg-white/70'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* New Member vs Link Existing Toggle */}
+            {existingCandidates.length > 0 && (
+              <div className="flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setQuickMode('new')}
+                  className={`rounded-xl px-3 py-1.5 font-bold transition-colors cursor-pointer ${
+                    quickMode === 'new'
+                      ? 'bg-[#1d5fd1] text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  Buat Anggota Baru
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuickMode('existing')}
+                  className={`rounded-xl px-3 py-1.5 font-bold transition-colors cursor-pointer ${
+                    quickMode === 'existing'
+                      ? 'bg-[#1d5fd1] text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  Pilih Anggota yang Ada
+                </button>
+              </div>
+            )}
+
+            {quickError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+                {quickError}
+              </div>
+            )}
+
+            {quickMode === 'new' ? (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Nama Lengkap *
+                  </label>
+                  <input
+                    required
+                    autoFocus
+                    value={quickFullName}
+                    onChange={(e) => setQuickFullName(e.target.value)}
+                    placeholder={
+                      quickKind === 'parent'
+                        ? 'Contoh: H. Bambang Santoso'
+                        : quickKind === 'partner'
+                          ? 'Contoh: Siti Rahmawati'
+                          : 'Contoh: Dimas Pratama'
+                    }
+                    className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Jenis Kelamin
+                    </label>
+                    <select
+                      value={quickGender}
+                      onChange={(e) => setQuickGender(e.target.value)}
+                      className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm"
+                    >
+                      <option value="male">Laki-laki</option>
+                      <option value="female">Perempuan</option>
+                      <option value="">Belum diisi</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Status Kehidupan
+                    </label>
+                    <select
+                      value={quickIsLiving ? 'living' : 'deceased'}
+                      onChange={(e) => setQuickIsLiving(e.target.value === 'living')}
+                      className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm"
+                    >
+                      <option value="living">Masih Hidup</option>
+                      <option value="deceased">Almarhum / Almarhumah</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Tanggal / Tahun Lahir
+                    </label>
+                    <input
+                      value={quickBirthDate}
+                      onChange={(e) => setQuickBirthDate(e.target.value)}
+                      placeholder="YYYY atau YYYY-MM-DD"
+                      className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Cabang Keluarga
+                    </label>
+                    <input
+                      value={quickBranchName}
+                      onChange={(e) => setQuickBranchName(e.target.value)}
+                      placeholder="Opsional"
+                      className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Pilih Anggota Keluarga *
+                </label>
+                <select
+                  required
+                  value={quickExistingId}
+                  onChange={(e) => setQuickExistingId(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm"
+                >
+                  <option value="">-- Pilih anggota --</option>
+                  {existingCandidates.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.fullName}
+                      {m.birthDate ? ` (${m.birthDate.slice(0, 4)})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Relationship Subtype & Partner Start Date */}
+            <div className={`grid gap-3 ${quickKind === 'partner' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Jenis Hubungan
+                </label>
+                <select
+                  value={quickSubtype}
+                  onChange={(e) => setQuickSubtype(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm"
+                >
+                  {quickKind === 'partner' ? (
+                    <>
+                      <option value="married">Menikah</option>
+                      <option value="partner">Pasangan</option>
+                      <option value="divorced">Bercerai / Berakhir</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="biological">Kandung (Biologis)</option>
+                      <option value="adoptive">Adopsi / Angkat</option>
+                      <option value="step">Tiri</option>
+                      <option value="guardian">Wali / Asuh</option>
+                    </>
+                  )}
+                </select>
+              </div>
+              {quickKind === 'partner' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Tahun / Tanggal Menikah
+                  </label>
+                  <input
+                    value={quickStartDate}
+                    onChange={(e) => setQuickStartDate(e.target.value)}
+                    placeholder="Contoh: 1998"
+                    className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm font-mono-num"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Smart Auto-Link with Companion Member */}
+            {companionMember && (
+              <label className="flex items-start gap-2.5 rounded-2xl border border-blue-100 bg-[#f4f8ff] p-3 text-xs text-[#143466] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={quickAlsoLink}
+                  onChange={(e) => setQuickAlsoLink(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded accent-[#1d5fd1]"
+                />
+                <span>
+                  {quickKind === 'child' ? (
+                    <>
+                      Hubungkan juga sebagai anak dari pasangan{' '}
+                      <strong>{companionMember.fullName}</strong>
+                    </>
+                  ) : (
+                    <>
+                      Hubungkan juga sebagai pasangan dari{' '}
+                      <strong>{companionMember.fullName}</strong>
+                    </>
+                  )}
+                </span>
+              </label>
+            )}
+
+            <div className="flex justify-end gap-2 border-t border-blue-50 pt-3">
+              <button
+                type="button"
+                disabled={quickSaving}
+                onClick={() => setQuickAnchor(null)}
+                className="rounded-xl bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-700 cursor-pointer disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <MagneticButton
+                type="submit"
+                strength={4}
+                disabled={quickSaving}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1d5fd1] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#174eb0] cursor-pointer disabled:opacity-60"
+              >
+                <Plus className="h-4 w-4" />
+                {quickSaving
+                  ? 'Menyimpan...'
+                  : quickMode === 'new'
+                    ? 'Simpan & Hubungkan'
+                    : 'Hubungkan Anggota'}
+              </MagneticButton>
+            </div>
+          </form>
+        )}
+      </SpringModal>
     </div>
   );
 }

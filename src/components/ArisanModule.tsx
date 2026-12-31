@@ -24,6 +24,7 @@ import type {
 import { downloadTextFile, exportArisanReportCsv } from '../utils/csv.ts';
 import { LayoutGroup, motion } from 'motion/react';
 import { formatRupiah } from '../utils/kinship.ts';
+import { processUploadedImage } from '../utils/imageUpload.ts';
 import { SPRING_SNAPPY } from './motion/MotionPrimitives.tsx';
 
 interface ArisanModuleProps {
@@ -392,19 +393,25 @@ export function ArisanModule({
     }
   };
 
-  const handleProofUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleProofUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !file.type.startsWith('image/') || file.size > 900_000) {
-      setError('Bukti pembayaran harus berupa gambar (maks 900 KB).');
-      return;
+    if (!file) return;
+    setError(null);
+    try {
+      const optimizedUrl = await processUploadedImage(file, {
+        maxDimension: 1400,
+        label: 'Bukti pembayaran',
+      });
+      setPayForm((p) => ({ ...p, proofUrl: optimizedUrl }));
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Bukti pembayaran harus berupa gambar (maks. 3 MB).',
+      );
+    } finally {
+      e.target.value = '';
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setPayForm((p) => ({ ...p, proofUrl: reader.result as string }));
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   // List View when no group is selected
@@ -935,7 +942,7 @@ export function ArisanModule({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Bukti Pembayaran (Opsional)
+                  Bukti Pembayaran (Opsional · Maks. 3 MB)
                 </label>
                 <input
                   disabled={!canManage}

@@ -587,7 +587,16 @@ service cloud.firestore {
     match /workspaceAccess/{accessId} {
       allow get: if isValidId(accessId)
         && isVerifiedUser()
-        && (existing().ownerUid == request.auth.uid || existing().memberUid == request.auth.uid);
+        && (
+          (resource == null && (
+            accessId.matches('^' + request.auth.uid + '_[A-Za-z0-9_-]+$') ||
+            accessId.matches('^[A-Za-z0-9_-]+_' + request.auth.uid + '$')
+          )) ||
+          (resource != null && (
+            existing().ownerUid == request.auth.uid ||
+            existing().memberUid == request.auth.uid
+          ))
+        );
       allow list: if isVerifiedUser()
         && isBoundedQuery()
         && (existing().ownerUid == request.auth.uid || existing().memberUid == request.auth.uid);
@@ -653,9 +662,12 @@ service cloud.firestore {
       allow get: if isValidId(grantId)
         && isVerifiedUser()
         && (
-          existing().ownerUid == request.auth.uid ||
-          existing().memberEmail == request.auth.token.email.lower() ||
-          hasTreeAdminAccess(existing().ownerUid, existing().familyTreeId)
+          (resource == null && grantId.matches('^' + request.auth.uid + '_[0-9]+_[0-9a-f]+$')) ||
+          (resource != null && (
+            existing().ownerUid == request.auth.uid ||
+            existing().memberEmail == request.auth.token.email.lower() ||
+            hasTreeAdminAccess(existing().ownerUid, existing().familyTreeId)
+          ))
         );
       allow list: if isVerifiedUser()
         && isBoundedQuery()
@@ -764,8 +776,8 @@ service cloud.firestore {
 
       match /trees/{treeId} {
         allow get: if isValidId(uid) && isValidId(treeId) && (
-          (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
-          hasTreeReadAccess(uid, existing().id)
+          (isVerifiedOwner(uid) && (resource == null || existing().ownerUid == request.auth.uid)) ||
+          (resource != null && hasTreeReadAccess(uid, existing().id))
         );
         allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
         allow create: if isValidId(uid) && isValidId(treeId)

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { LayoutGroup, motion } from 'motion/react';
 import type { FamilyMember, FamilyStory, TreeRole } from '../types/domain.ts';
+import { processUploadedImage } from '../utils/imageUpload.ts';
 import {
   MagneticButton,
   SPRING_SNAPPY,
@@ -76,25 +77,26 @@ export function StoriesGallery({
     }
   };
 
-  const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/') || file.size > 900_000) {
-      setError('Gunakan gambar JPG/PNG/WebP maksimal 900 KB.');
-      return;
+    setError(null);
+    try {
+      const optimizedUrl = await processUploadedImage(file, {
+        maxDimension: 1600,
+        label: 'Foto galeri',
+      });
+      setForm((prev) => ({
+        ...prev,
+        mediaUrl: optimizedUrl,
+        mediaType: prev.mediaType === 'story' ? 'photo' : prev.mediaType,
+        isHighlighted: true,
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gunakan gambar JPG/PNG/WebP maksimal 3 MB.');
+    } finally {
+      e.target.value = '';
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setForm((prev) => ({
-          ...prev,
-          mediaUrl: reader.result as string,
-          mediaType: prev.mediaType === 'story' ? 'photo' : prev.mediaType,
-          isHighlighted: true,
-        }));
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -369,16 +371,21 @@ export function StoriesGallery({
             />
 
             <div className="space-y-2.5">
-              <label className="inline-flex items-center gap-2 rounded-xl bg-[#edf4ff] px-3.5 py-2 text-xs font-bold text-[#143466] cursor-pointer">
-                <Upload className="h-3.5 w-3.5" />
-                {form.mediaUrl ? 'Ganti Gambar' : 'Lampirkan Gambar (Opsional)'}
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={handleUpload}
-                  className="hidden"
-                />
-              </label>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <label className="inline-flex items-center gap-2 rounded-xl bg-[#edf4ff] px-3.5 py-2 text-xs font-bold text-[#143466] cursor-pointer hover:bg-[#dce9ff]">
+                  <Upload className="h-3.5 w-3.5" />
+                  {form.mediaUrl ? 'Ganti Gambar' : 'Lampirkan Gambar (Opsional)'}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleUpload}
+                    className="hidden"
+                  />
+                </label>
+                <span className="text-[11px] font-medium text-slate-400">
+                  JPG, PNG, WebP · Maks. 3 MB
+                </span>
+              </div>
               {form.mediaUrl && (
                 <div className="space-y-2.5 rounded-2xl border border-blue-100 bg-[#f8fbff] p-3">
                   <div className="relative aspect-[16/9] w-full overflow-hidden rounded-xl bg-[#e6f0ff]">

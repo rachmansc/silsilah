@@ -99,7 +99,7 @@ function toNullableNum(val: unknown): number | null {
 
 function assertMediaSize(url: string, label: string): void {
   if (url.length > MAX_MEDIA_LENGTH) {
-    throw new Error(`${label} terlalu besar untuk disimpan di database (maks. ~700 KB). Gunakan gambar dengan ukuran lebih kecil.`);
+    throw new Error(`${label} terlalu besar untuk disimpan di database. Unggah ulang gambar (maks. 3 MB) agar otomatis dioptimalkan.`);
   }
 }
 
@@ -395,26 +395,60 @@ async function upsertTreeEmailGrant(
   if (!emailLower || !emailLower.includes('@')) return;
   const grantId = emailGrantDocId(ownerUid, familyTreeId, emailLower);
   const ref = doc(db, 'treeEmailGrants', grantId);
+  const isOwnerCaller = auth.currentUser?.uid === ownerUid;
 
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
+    if (isOwnerCaller) {
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await updateDoc(ref, {
+          role,
+          status,
+          updatedAt: serverTimestamp(),
+        });
+      } else if (status === 'active') {
+        await setDoc(ref, {
+          id: nextNumericId(),
+          ownerUid,
+          familyTreeId,
+          memberEmail: emailLower,
+          role,
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return;
+    }
+
+    // Tree Admin caller: update existing grant directly, or create when not yet present
+    try {
       await updateDoc(ref, {
         role,
         status,
         updatedAt: serverTimestamp(),
       });
-    } else if (status === 'active') {
-      await setDoc(ref, {
-        id: nextNumericId(),
-        ownerUid,
-        familyTreeId,
-        memberEmail: emailLower,
-        role,
-        status: 'active',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+    } catch (updateErr) {
+      const code =
+        typeof updateErr === 'object' && updateErr !== null && 'code' in updateErr
+          ? String((updateErr as { code?: unknown }).code ?? '')
+          : '';
+      if (code === 'not-found') {
+        if (status === 'active') {
+          await setDoc(ref, {
+            id: nextNumericId(),
+            ownerUid,
+            familyTreeId,
+            memberEmail: emailLower,
+            role,
+            status: 'active',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        return;
+      }
+      throw updateErr;
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `treeEmailGrants/${grantId}`);

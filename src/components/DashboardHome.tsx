@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Bell,
@@ -30,7 +30,7 @@ import type {
   FamilyTreeSummary,
   UserProfile,
 } from '../types/domain.ts';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { formatRupiah, getInitials } from '../utils/kinship.ts';
 import {
   AmbientGridBackdrop,
@@ -114,19 +114,24 @@ export function DashboardHome({
 }: DashboardHomeProps) {
   const galleryPhotos = stories.filter((s) => Boolean(s.mediaUrl));
   const highlightedPhotos = galleryPhotos.filter((s) => s.isHighlighted);
+  const sliderPhotos = highlightedPhotos.length > 0 ? highlightedPhotos : galleryPhotos;
 
-  const [activeSlide, setActiveSlide] = useState(0);
+  const [slideState, setSlideState] = useState<{ index: number; direction: 1 | -1 }>({
+    index: 0,
+    direction: 1,
+  });
   const [slidePaused, setSlidePaused] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [togglingPhotoId, setTogglingPhotoId] = useState<number | null>(null);
-  const touchStartXRef = useRef<number | null>(null);
 
-  const slideCount = highlightedPhotos.length;
-  const safeSlideIndex = slideCount > 0 ? activeSlide % slideCount : 0;
+  const slideCount = sliderPhotos.length;
+  const safeSlideIndex = slideCount > 0 ? ((slideState.index % slideCount) + slideCount) % slideCount : 0;
+  const currentSlidePhoto = slideCount > 0 ? sliderPhotos[safeSlideIndex] : null;
+  const SLIDE_DURATION_MS = 5000;
 
   useEffect(() => {
-    setActiveSlide(0);
-  }, [activeTree?.id]);
+    setSlideState({ index: 0, direction: 1 });
+  }, [activeTree?.id, highlightedPhotos.length]);
 
   useEffect(() => {
     if (slideCount <= 1 || slidePaused || pickerOpen) return;
@@ -136,19 +141,36 @@ export function DashboardHome({
     if (prefersReduced) return;
 
     const timer = window.setInterval(() => {
-      setActiveSlide((prev) => (prev + 1) % slideCount);
-    }, 4500);
+      setSlideState((prev) => ({
+        index: (prev.index + 1) % slideCount,
+        direction: 1,
+      }));
+    }, SLIDE_DURATION_MS);
     return () => window.clearInterval(timer);
   }, [slideCount, slidePaused, pickerOpen]);
 
   const goPrevSlide = () => {
     if (slideCount <= 1) return;
-    setActiveSlide((prev) => (prev - 1 + slideCount) % slideCount);
+    setSlideState((prev) => ({
+      index: (prev.index - 1 + slideCount) % slideCount,
+      direction: -1,
+    }));
   };
 
   const goNextSlide = () => {
     if (slideCount <= 1) return;
-    setActiveSlide((prev) => (prev + 1) % slideCount);
+    setSlideState((prev) => ({
+      index: (prev.index + 1) % slideCount,
+      direction: 1,
+    }));
+  };
+
+  const goToSlide = (targetIdx: number) => {
+    if (targetIdx === safeSlideIndex || slideCount <= 1) return;
+    setSlideState({
+      index: targetIdx,
+      direction: targetIdx > safeSlideIndex ? 1 : -1,
+    });
   };
 
   const handleToggleHighlightPhoto = async (photo: FamilyStory) => {
@@ -615,16 +637,16 @@ export function DashboardHome({
         </div>
       </section>
 
-      {/* Highlight Galeri Keluarga — Motion Slide Carousel */}
+      {/* Highlight Galeri Keluarga — Smooth Motion Image Slider */}
       <section className="px-4 sm:px-6 space-y-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <h2 className="truncate text-base font-extrabold tracking-tight text-[#0f2444]">
               Highlight Galeri
             </h2>
-            {highlightedPhotos.length > 0 && (
+            {sliderPhotos.length > 0 && (
               <span className="font-mono-num text-xs font-semibold text-slate-500">
-                {highlightedPhotos.length} foto
+                {sliderPhotos.length} foto
               </span>
             )}
           </div>
@@ -651,147 +673,214 @@ export function DashboardHome({
 
         {/* Selected Element Container (section:nth-of-type(4) > div:nth-of-type(2)) */}
         <div>
-          {highlightedPhotos.length > 0 ? (
+          {currentSlidePhoto ? (
             <div className="space-y-3">
               <div
                 onMouseEnter={() => setSlidePaused(true)}
                 onMouseLeave={() => setSlidePaused(false)}
-                onTouchStart={(e) => {
-                  touchStartXRef.current = e.touches[0]?.clientX ?? null;
-                  setSlidePaused(true);
-                }}
-                onTouchEnd={(e) => {
-                  const startX = touchStartXRef.current;
-                  const endX = e.changedTouches[0]?.clientX ?? null;
-                  if (startX !== null && endX !== null) {
-                    const delta = startX - endX;
-                    if (delta > 40) goNextSlide();
-                    else if (delta < -40) goPrevSlide();
-                  }
-                  touchStartXRef.current = null;
-                  setSlidePaused(false);
-                }}
-                className="relative aspect-[16/9] sm:aspect-[21/9] w-full overflow-hidden rounded-[24px] bg-[#0b1f3f] shadow-lg shadow-blue-950/15 select-none"
+                className="group relative aspect-[16/9] sm:aspect-[21/9] w-full overflow-hidden rounded-[24px] bg-[#0b1f3f] shadow-lg shadow-blue-950/15 select-none border border-blue-200/30"
               >
-                <div
-                  className="flex h-full w-full transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none will-change-transform"
-                  style={{ transform: `translateX(-${safeSlideIndex * 100}%)` }}
-                >
-                  {highlightedPhotos.map((photo, idx) => (
-                    <div
-                      key={photo.id}
-                      className="relative h-full w-full shrink-0 overflow-hidden"
-                    >
-                      <img
-                        src={photo.mediaUrl}
-                        alt={photo.mediaCaption || photo.title}
-                        referrerPolicy="no-referrer"
-                        className={`h-full w-full object-cover transition-transform duration-700 ease-out motion-reduce:transition-none ${
-                          idx === safeSlideIndex ? 'scale-100' : 'scale-105'
-                        }`}
-                      />
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#081733]/90 via-[#081733]/25 to-transparent"
-                      />
-                      <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5 text-white">
-                        <div className="flex items-end justify-between gap-3">
-                          <div className="min-w-0 space-y-0.5">
-                            <p className="text-[11px] font-semibold text-blue-200/95">
-                              {photo.eventDate ? photo.eventDate : 'Galeri Keluarga'}
-                            </p>
-                            <h3 className="truncate text-base font-extrabold tracking-tight text-white sm:text-lg">
-                              {photo.title}
-                            </h3>
-                            {(photo.mediaCaption || photo.content) && (
-                              <p className="line-clamp-1 text-xs text-blue-100/90">
-                                {photo.mediaCaption || photo.content}
-                              </p>
-                            )}
-                          </div>
-                          <span className="shrink-0 font-mono-num text-[11px] font-bold text-white/90">
-                            {idx + 1} / {highlightedPhotos.length}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                {/* Smooth Auto-Play Progress Line */}
+                {slideCount > 1 && (
+                  <div className="pointer-events-none absolute inset-x-0 top-0 z-30 h-1 bg-white/15">
+                    <motion.div
+                      key={`progress-${currentSlidePhoto.id}-${safeSlideIndex}-${slidePaused ? 'p' : 'r'}`}
+                      initial={{ scaleX: 0 }}
+                      animate={{ scaleX: slidePaused || pickerOpen ? 0 : 1 }}
+                      transition={{
+                        duration: slidePaused || pickerOpen ? 0.2 : SLIDE_DURATION_MS / 1000,
+                        ease: 'linear',
+                      }}
+                      style={{ transformOrigin: '0% 50%' }}
+                      className="h-full w-full bg-gradient-to-r from-[#7cc0ff] via-white to-[#60a5fa]"
+                    />
+                  </div>
+                )}
 
-                {highlightedPhotos.length > 1 && (
+                {/* Directional Smooth Parallax Slide Stage */}
+                <AnimatePresence initial={false} custom={slideState.direction} mode="popLayout">
+                  <motion.div
+                    key={`${currentSlidePhoto.id}-${safeSlideIndex}`}
+                    custom={slideState.direction}
+                    variants={{
+                      enter: (dir: number) => ({
+                        x: dir > 0 ? '100%' : '-100%',
+                        opacity: 0.4,
+                        scale: 1.06,
+                      }),
+                      center: {
+                        x: '0%',
+                        opacity: 1,
+                        scale: 1,
+                        zIndex: 2,
+                      },
+                      exit: (dir: number) => ({
+                        x: dir > 0 ? '-32%' : '32%',
+                        opacity: 0.25,
+                        scale: 0.96,
+                        zIndex: 1,
+                      }),
+                    }}
+                    initial="enter"
+                    animate="center"
+                    exit="exit"
+                    transition={{
+                      x: { duration: 0.72, ease: [0.22, 1, 0.36, 1] },
+                      opacity: { duration: 0.58, ease: [0.22, 1, 0.36, 1] },
+                      scale: { duration: 0.78, ease: [0.22, 1, 0.36, 1] },
+                    }}
+                    drag={slideCount > 1 ? 'x' : false}
+                    dragConstraints={{ left: 0, right: 0 }}
+                    dragElastic={0.18}
+                    onDragStart={() => setSlidePaused(true)}
+                    onDragEnd={(_, info) => {
+                      setSlidePaused(false);
+                      if (info.offset.x < -50 || info.velocity.x < -300) {
+                        goNextSlide();
+                      } else if (info.offset.x > 50 || info.velocity.x > 300) {
+                        goPrevSlide();
+                      }
+                    }}
+                    className={`absolute inset-0 h-full w-full overflow-hidden ${
+                      slideCount > 1 ? 'cursor-grab active:cursor-grabbing' : ''
+                    }`}
+                  >
+                    <motion.img
+                      src={currentSlidePhoto.mediaUrl}
+                      alt={currentSlidePhoto.mediaCaption || currentSlidePhoto.title}
+                      referrerPolicy="no-referrer"
+                      draggable={false}
+                      initial={{ scale: 1.06 }}
+                      animate={{ scale: 1 }}
+                      transition={{ duration: 5.4, ease: [0.25, 0.1, 0.25, 1] }}
+                      className="h-full w-full object-cover will-change-transform"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#081733]/90 via-[#081733]/25 to-transparent"
+                    />
+                    <motion.div
+                      initial={{ opacity: 0, y: 14 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.52, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                      className="pointer-events-none absolute inset-x-0 bottom-0 p-4 sm:p-5 text-white"
+                    >
+                      <div className="flex items-end justify-between gap-3">
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="text-[11px] font-semibold text-blue-200/95">
+                            {currentSlidePhoto.eventDate
+                              ? currentSlidePhoto.eventDate
+                              : 'Galeri Keluarga'}
+                          </p>
+                          <h3 className="truncate text-base font-extrabold tracking-tight text-white sm:text-lg">
+                            {currentSlidePhoto.title}
+                          </h3>
+                          {(currentSlidePhoto.mediaCaption || currentSlidePhoto.content) && (
+                            <p className="line-clamp-1 text-xs text-blue-100/90">
+                              {currentSlidePhoto.mediaCaption || currentSlidePhoto.content}
+                            </p>
+                          )}
+                        </div>
+                        <span className="shrink-0 font-mono-num text-[11px] font-bold text-white/90">
+                          {safeSlideIndex + 1} / {slideCount}
+                        </span>
+                      </div>
+                    </motion.div>
+                  </motion.div>
+                </AnimatePresence>
+
+                {/* Glassmorphic Prev / Next Controls */}
+                {slideCount > 1 && (
                   <>
-                    <button
+                    <motion.button
                       type="button"
+                      whileHover={{ scale: 1.08 }}
+                      whileTap={{ scale: 0.92 }}
+                      transition={SPRING_SNAPPY}
                       onClick={goPrevSlide}
                       aria-label="Slide sebelumnya"
-                      className="absolute left-3 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full bg-[#0b1f3f]/65 text-white backdrop-blur-xs hover:bg-[#0b1f3f]/85 active:scale-95 transition-all cursor-pointer"
+                      className="absolute left-3 top-1/2 z-20 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full bg-[#0b1f3f]/55 text-white backdrop-blur-md border border-white/15 hover:bg-[#0b1f3f]/80 transition-colors cursor-pointer"
                     >
                       <ChevronLeft className="h-5 w-5" />
-                    </button>
-                    <button
+                    </motion.button>
+                    <motion.button
                       type="button"
+                      whileHover={{ scale: 1.08 }}
+                      whileTap={{ scale: 0.92 }}
+                      transition={SPRING_SNAPPY}
                       onClick={goNextSlide}
                       aria-label="Slide berikutnya"
-                      className="absolute right-3 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full bg-[#0b1f3f]/65 text-white backdrop-blur-xs hover:bg-[#0b1f3f]/85 active:scale-95 transition-all cursor-pointer"
+                      className="absolute right-3 top-1/2 z-20 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full bg-[#0b1f3f]/55 text-white backdrop-blur-md border border-white/15 hover:bg-[#0b1f3f]/80 transition-colors cursor-pointer"
                     >
                       <ChevronRight className="h-5 w-5" />
-                    </button>
+                    </motion.button>
                   </>
                 )}
               </div>
 
-              {highlightedPhotos.length > 1 && (
-                <div className="flex items-center justify-center gap-1.5" role="tablist" aria-label="Navigasi slide galeri">
-                  {highlightedPhotos.map((photo, idx) => (
-                    <button
-                      key={`dot-${photo.id}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={idx === safeSlideIndex}
-                      aria-label={`Tampilkan slide ${idx + 1}: ${photo.title}`}
-                      onClick={() => setActiveSlide(idx)}
-                      className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
-                        idx === safeSlideIndex
-                          ? 'w-7 bg-[#1d5fd1]'
-                          : 'w-2 bg-blue-200 hover:bg-blue-300'
-                      }`}
-                    />
-                  ))}
+              {/* Smooth Interactive Dot & Thumbnail Navigation */}
+              {slideCount > 1 && (
+                <div className="flex flex-col items-center gap-2.5">
+                  <div
+                    className="flex items-center justify-center gap-1.5"
+                    role="tablist"
+                    aria-label="Navigasi slide galeri"
+                  >
+                    {sliderPhotos.map((photo, idx) => {
+                      const active = idx === safeSlideIndex;
+                      return (
+                        <button
+                          key={`dot-${photo.id}`}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          aria-label={`Tampilkan slide ${idx + 1}: ${photo.title}`}
+                          onClick={() => goToSlide(idx)}
+                          className="relative h-2 rounded-full transition-all duration-300 cursor-pointer"
+                          style={{ width: active ? 28 : 8 }}
+                        >
+                          <span className="block h-full w-full rounded-full bg-blue-200/90 hover:bg-blue-300" />
+                          {active && (
+                            <motion.span
+                              layoutId="highlight-slider-dot"
+                              transition={SPRING_SNAPPY}
+                              className="absolute inset-0 rounded-full bg-[#1d5fd1]"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex w-full items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar justify-start sm:justify-center">
+                    {sliderPhotos.map((photo, idx) => {
+                      const active = idx === safeSlideIndex;
+                      return (
+                        <motion.button
+                          key={`thumb-${photo.id}`}
+                          type="button"
+                          whileHover={{ y: -2 }}
+                          whileTap={{ scale: 0.96 }}
+                          transition={SPRING_SNAPPY}
+                          onClick={() => goToSlide(idx)}
+                          aria-label={`Pilih foto ${photo.title}`}
+                          className={`relative h-11 w-16 shrink-0 overflow-hidden rounded-xl border-2 transition-all cursor-pointer ${
+                            active
+                              ? 'border-[#1d5fd1] ring-2 ring-blue-300/60 opacity-100 shadow-sm'
+                              : 'border-transparent opacity-60 hover:opacity-95'
+                          }`}
+                        >
+                          <img
+                            src={photo.mediaUrl}
+                            alt={photo.title}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        </motion.button>
+                      );
+                    })}
+                  </div>
                 </div>
-              )}
-            </div>
-          ) : galleryPhotos.length > 0 ? (
-            <div className="rounded-[24px] bg-white p-5 border border-blue-100 shadow-xs flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="flex -space-x-3 shrink-0">
-                  {galleryPhotos.slice(0, 3).map((photo) => (
-                    <img
-                      key={photo.id}
-                      src={photo.mediaUrl}
-                      alt={photo.title}
-                      referrerPolicy="no-referrer"
-                      className="h-12 w-12 rounded-2xl object-cover ring-2 ring-white bg-[#e6f0ff]"
-                    />
-                  ))}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-extrabold text-[#0f2444]">
-                    Pilih foto galeri untuk highlight slide
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    Tersedia {galleryPhotos.length} foto di galeri yang dapat ditampilkan di beranda.
-                  </p>
-                </div>
-              </div>
-              {canEditStories && (
-                <button
-                  type="button"
-                  onClick={() => setPickerOpen(true)}
-                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#1d5fd1] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#174eb0] cursor-pointer"
-                >
-                  <Star className="h-3.5 w-3.5" />
-                  Pilih dari Galeri
-                </button>
               )}
             </div>
           ) : (
@@ -802,10 +891,10 @@ export function DashboardHome({
                 </div>
                 <div>
                   <p className="text-sm font-extrabold text-[#0f2444]">
-                    Belum ada foto highlight galeri
+                    Belum ada foto galeri untuk slider
                   </p>
                   <p className="text-xs text-slate-500">
-                    Unggah foto keluarga di Cerita & Galeri lalu pilih sebagai highlight untuk tampil dengan motion slide.
+                    Unggah foto keluarga di Cerita & Galeri agar otomatis tampil sebagai slider gambar dengan animasi halus.
                   </p>
                 </div>
               </div>

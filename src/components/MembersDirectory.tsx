@@ -26,6 +26,7 @@ import {
   getDerivedSiblings,
   getInitials,
 } from '../utils/kinship.ts';
+import { processUploadedImage } from '../utils/imageUpload.ts';
 
 interface MembersDirectoryProps {
   role: TreeRole;
@@ -187,20 +188,25 @@ export function MembersDirectory({
     setModalOpen(true);
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/') || file.size > 900_000) {
-      setFormError('Gunakan gambar JPG/PNG/WebP berukuran maksimal 900 KB.');
-      return;
+    setFormError(null);
+    try {
+      const optimizedUrl = await processUploadedImage(file, {
+        maxDimension: 900,
+        label: 'Foto profil',
+      });
+      setForm((prev) => ({ ...prev, profilePhotoUrl: optimizedUrl }));
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Gunakan gambar JPG/PNG/WebP berukuran maksimal 3 MB.',
+      );
+    } finally {
+      e.target.value = '';
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setForm((prev) => ({ ...prev, profilePhotoUrl: reader.result as string }));
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -825,7 +831,7 @@ export function MembersDirectory({
               </div>
 
               {/* Photo Upload */}
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <label className="inline-flex items-center gap-2 rounded-xl bg-[#edf4ff] px-3.5 py-2 text-xs font-bold text-[#143466] hover:bg-[#dce9ff] cursor-pointer">
                   <Upload className="h-3.5 w-3.5" />
                   Unggah Foto Profil
@@ -836,6 +842,9 @@ export function MembersDirectory({
                     className="hidden"
                   />
                 </label>
+                <span className="text-[11px] font-medium text-slate-400">
+                  JPG, PNG, WebP · Maks. 3 MB
+                </span>
                 {form.profilePhotoUrl && (
                   <button
                     type="button"
