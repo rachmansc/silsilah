@@ -2,20 +2,48 @@ import { useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
+  ExternalLink,
   GitBranch,
   Lock,
   ShieldCheck,
   Users,
   Wallet,
 } from 'lucide-react';
+import { firebaseProjectId, type ParsedAuthError } from '../lib/firebase.ts';
 
 interface LandingViewProps {
   onSignIn: () => Promise<void>;
+  onSignInRedirect: () => Promise<void>;
   signingIn: boolean;
-  authError: string | null;
+  authError: ParsedAuthError | null;
+}
+
+function GoogleMark({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+      />
+    </svg>
+  );
 }
 
 const FAQ_ITEMS = [
@@ -33,8 +61,20 @@ const FAQ_ITEMS = [
   },
 ];
 
-export function LandingView({ onSignIn, signingIn, authError }: LandingViewProps) {
+export function LandingView({
+  onSignIn,
+  onSignInRedirect,
+  signingIn,
+  authError,
+}: LandingViewProps) {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [copiedHost, setCopiedHost] = useState(false);
+
+  const handleCopyDomain = (host: string) => {
+    navigator.clipboard.writeText(host);
+    setCopiedHost(true);
+    setTimeout(() => setCopiedHost(false), 2000);
+  };
 
   return (
     <div className="min-h-screen bg-[#f3f7fd] text-[#0f2444]">
@@ -65,10 +105,10 @@ export function LandingView({ onSignIn, signingIn, authError }: LandingViewProps
             type="button"
             onClick={onSignIn}
             disabled={signingIn}
-            className="inline-flex items-center gap-2 rounded-full bg-[#1d5fd1] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#174eb0] active:scale-[0.98] transition-all disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2.5 rounded-full bg-white px-4 py-2 text-sm font-bold text-[#0f2444] border border-blue-200 shadow-xs hover:bg-blue-50 active:scale-[0.98] transition-all disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {signingIn ? 'Memproses...' : 'Masuk Google'}
-            <ArrowRight className="h-4 w-4" />
+            <GoogleMark className="h-4 w-4 shrink-0" />
+            <span>{signingIn ? 'Memproses...' : 'Masuk Google'}</span>
           </button>
         </div>
       </header>
@@ -101,29 +141,72 @@ export function LandingView({ onSignIn, signingIn, authError }: LandingViewProps
             </p>
 
             {authError && (
-              <div className="max-w-lg rounded-2xl bg-red-950/60 border border-red-300/30 px-4 py-3 text-sm text-red-100">
-                {authError}
+              <div className="max-w-xl rounded-2xl bg-[#0b1f3f]/90 border border-amber-300/40 px-4 py-3.5 text-xs text-blue-50 space-y-2.5">
+                <p className="leading-relaxed text-amber-200 font-medium">{authError.message}</p>
+
+                {authError.unauthorizedDomain && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyDomain(authError.unauthorizedDomain!)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1.5 font-bold text-white hover:bg-white/25 cursor-pointer"
+                    >
+                      {copiedHost ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copiedHost ? 'Domain Tersalin' : `Salin: ${authError.unauthorizedDomain}`}
+                    </button>
+                    <a
+                      href={`https://console.firebase.google.com/project/${firebaseProjectId}/authentication/settings`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-3 py-1.5 font-bold text-emerald-200 hover:bg-emerald-500/30"
+                    >
+                      Buka Firebase Console
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
+                )}
+
+                {authError.canUseRedirect && (
+                  <button
+                    type="button"
+                    onClick={onSignInRedirect}
+                    disabled={signingIn}
+                    className="inline-flex items-center gap-2 rounded-lg bg-white px-3.5 py-2 font-bold text-[#102b56] hover:bg-blue-50 cursor-pointer"
+                  >
+                    <GoogleMark className="h-3.5 w-3.5" />
+                    Masuk Tanpa Popup (Mode Redirect)
+                  </button>
+                )}
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-4 pt-2">
-              <button
-                type="button"
-                onClick={onSignIn}
-                disabled={signingIn}
-                className="inline-flex items-center gap-3 rounded-full bg-white px-6 py-3.5 text-sm font-bold text-[#102b56] shadow-lg shadow-blue-950/25 hover:bg-blue-50 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
-              >
-                <span>{signingIn ? 'Menghubungkan Akun...' : 'Mulai Buat Silsilah'}</span>
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#102b56] text-white">
-                  <ArrowRight className="h-4 w-4" />
-                </span>
-              </button>
-              <a
-                href="#fitur"
-                className="text-sm font-semibold text-blue-100 underline-offset-4 hover:underline"
-              >
-                Pelajari Fitur
-              </a>
+            <div className="space-y-2.5 pt-2">
+              <div className="flex flex-wrap items-center gap-3.5">
+                <button
+                  type="button"
+                  onClick={onSignIn}
+                  disabled={signingIn}
+                  className="inline-flex items-center gap-3 rounded-full bg-white pl-5 pr-2.5 py-2.5 text-sm font-bold text-[#102b56] shadow-lg shadow-blue-950/25 hover:bg-blue-50 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
+                >
+                  <GoogleMark className="h-5 w-5 shrink-0" />
+                  <span>{signingIn ? 'Menghubungkan Akun...' : 'Masuk dengan Google'}</span>
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#102b56] text-white">
+                    <ArrowRight className="h-4 w-4" />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onSignInRedirect}
+                  disabled={signingIn}
+                  className="text-xs font-semibold text-blue-100 underline underline-offset-4 hover:text-white cursor-pointer disabled:opacity-60"
+                >
+                  Popup diblokir? Masuk via Redirect
+                </button>
+              </div>
+              <p className="text-xs text-blue-100/80">
+                1 klik dengan akun Google Anda — langsung masuk tanpa perlu membuat kata sandi baru.
+              </p>
             </div>
           </div>
 

@@ -1,4 +1,5 @@
 import { authFetch } from './firebase.ts';
+import { localFallback } from './localFallback.ts';
 import type {
   ArisanGroupDetail,
   ArisanGroupSummary,
@@ -9,12 +10,43 @@ import type {
   UserProfile,
 } from '../types/domain.ts';
 
+let staticHostFallback = false;
+
+class StaticHostError extends Error {
+  constructor() {
+    super('STATIC_HOST');
+  }
+}
+
 async function parseJson<T>(res: Response): Promise<T> {
+  const contentType = res.headers.get('content-type') ?? '';
+  if ((res.status === 404 || res.status === 405) && !contentType.includes('application/json')) {
+    staticHostFallback = true;
+    throw new StaticHostError();
+  }
+  if (res.ok && !contentType.includes('application/json')) {
+    staticHostFallback = true;
+    throw new StaticHostError();
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.error || `Permintaan gagal (${res.status})`);
   }
   return data as T;
+}
+
+async function withFallback<T>(remoteCall: () => Promise<T>, localCall: () => T): Promise<T> {
+  if (staticHostFallback) {
+    return localCall();
+  }
+  try {
+    return await remoteCall();
+  } catch (err) {
+    if (err instanceof StaticHostError) {
+      return localCall();
+    }
+    throw err;
+  }
 }
 
 export interface BootstrapResponse {
@@ -30,38 +62,52 @@ export const api = {
     return parseJson<PublicTreePayload>(res);
   },
 
-  bootstrap: async (): Promise<BootstrapResponse> => {
-    const res = await authFetch('/api/bootstrap');
-    return parseJson<BootstrapResponse>(res);
-  },
+  bootstrap: () =>
+    withFallback<BootstrapResponse>(
+      async () => parseJson<BootstrapResponse>(await authFetch('/api/bootstrap')),
+      () => localFallback.bootstrap(),
+    ),
 
-  updateProfile: async (name: string, avatarUrl?: string) => {
-    const res = await authFetch('/api/me', {
-      method: 'PATCH',
-      body: JSON.stringify({ name, avatarUrl }),
-    });
-    return parseJson<{ user: UserProfile }>(res);
-  },
+  updateProfile: (name: string, avatarUrl?: string) =>
+    withFallback(
+      async () =>
+        parseJson<{ user: UserProfile }>(
+          await authFetch('/api/me', {
+            method: 'PATCH',
+            body: JSON.stringify({ name, avatarUrl }),
+          }),
+        ),
+      () => localFallback.updateProfile(name),
+    ),
 
-  seedDemoWorkspace: async () => {
-    const res = await authFetch('/api/trees/seed-demo', { method: 'POST' });
-    return parseJson<{ treeId: number; arisanGroupId: number }>(res);
-  },
+  seedDemoWorkspace: () =>
+    withFallback(
+      async () =>
+        parseJson<{ treeId: number; arisanGroupId: number }>(
+          await authFetch('/api/trees/seed-demo', { method: 'POST' }),
+        ),
+      () => localFallback.seedDemoWorkspace(),
+    ),
 
-  createTree: async (payload: { name: string; description?: string; visibility?: string }) => {
-    const res = await authFetch('/api/trees', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    return parseJson<{ tree: FamilyTreeSummary }>(res);
-  },
+  createTree: (payload: { name: string; description?: string; visibility?: string }) =>
+    withFallback(
+      async () =>
+        parseJson<{ tree: FamilyTreeSummary }>(
+          await authFetch('/api/trees', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          }),
+        ),
+      () => localFallback.createTree(payload),
+    ),
 
-  getTreeDetail: async (treeId: number): Promise<TreeDetailPayload> => {
-    const res = await authFetch(`/api/trees/${treeId}`);
-    return parseJson<TreeDetailPayload>(res);
-  },
+  getTreeDetail: (treeId: number) =>
+    withFallback<TreeDetailPayload>(
+      async () => parseJson<TreeDetailPayload>(await authFetch(`/api/trees/${treeId}`)),
+      () => localFallback.getTreeDetail(treeId),
+    ),
 
-  updateTree: async (
+  updateTree: (
     treeId: number,
     payload: {
       name?: string;
@@ -71,52 +117,74 @@ export const api = {
       revokeShareToken?: boolean;
       shareExpiryDays?: number | null;
     },
-  ) => {
-    const res = await authFetch(`/api/trees/${treeId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
-    return parseJson<{ tree: FamilyTreeSummary }>(res);
-  },
+  ) =>
+    withFallback(
+      async () =>
+        parseJson<{ tree: FamilyTreeSummary }>(
+          await authFetch(`/api/trees/${treeId}`, {
+            method: 'PATCH',
+            body: JSON.stringify(payload),
+          }),
+        ),
+      () => localFallback.updateTree(treeId, payload),
+    ),
 
-  archiveTree: async (treeId: number) => {
-    const res = await authFetch(`/api/trees/${treeId}`, { method: 'DELETE' });
-    return parseJson<{ archived: boolean }>(res);
-  },
+  archiveTree: (treeId: number) =>
+    withFallback(
+      async () =>
+        parseJson<{ archived: boolean }>(await authFetch(`/api/trees/${treeId}`, { method: 'DELETE' })),
+      () => localFallback.archiveTree(treeId),
+    ),
 
-  createMember: async (treeId: number, payload: Record<string, unknown>) => {
-    const res = await authFetch(`/api/trees/${treeId}/members`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    return parseJson<{ member: unknown }>(res);
-  },
+  createMember: (treeId: number, payload: Record<string, unknown>) =>
+    withFallback(
+      async () =>
+        parseJson<{ member: unknown }>(
+          await authFetch(`/api/trees/${treeId}/members`, {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          }),
+        ),
+      () => localFallback.createMember(treeId, payload),
+    ),
 
-  updateMember: async (treeId: number, memberId: number, payload: Record<string, unknown>) => {
-    const res = await authFetch(`/api/trees/${treeId}/members/${memberId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
-    return parseJson<{ member: unknown }>(res);
-  },
+  updateMember: (treeId: number, memberId: number, payload: Record<string, unknown>) =>
+    withFallback(
+      async () =>
+        parseJson<{ member: unknown }>(
+          await authFetch(`/api/trees/${treeId}/members/${memberId}`, {
+            method: 'PATCH',
+            body: JSON.stringify(payload),
+          }),
+        ),
+      () => localFallback.updateMember(treeId, memberId, payload),
+    ),
 
-  archiveMember: async (treeId: number, memberId: number, archive: boolean) => {
-    const res = await authFetch(`/api/trees/${treeId}/members/${memberId}/archive`, {
-      method: 'POST',
-      body: JSON.stringify({ archive }),
-    });
-    return parseJson<{ member: unknown }>(res);
-  },
+  archiveMember: (treeId: number, memberId: number, archive: boolean) =>
+    withFallback(
+      async () =>
+        parseJson<{ member: unknown }>(
+          await authFetch(`/api/trees/${treeId}/members/${memberId}/archive`, {
+            method: 'POST',
+            body: JSON.stringify({ archive }),
+          }),
+        ),
+      () => localFallback.archiveMember(treeId, memberId, archive),
+    ),
 
-  importMembersCsv: async (treeId: number, rows: Array<Record<string, unknown>>) => {
-    const res = await authFetch(`/api/trees/${treeId}/members/import`, {
-      method: 'POST',
-      body: JSON.stringify({ rows }),
-    });
-    return parseJson<{ importedCount: number }>(res);
-  },
+  importMembersCsv: (treeId: number, rows: Array<Record<string, unknown>>) =>
+    withFallback(
+      async () =>
+        parseJson<{ importedCount: number }>(
+          await authFetch(`/api/trees/${treeId}/members/import`, {
+            method: 'POST',
+            body: JSON.stringify({ rows }),
+          }),
+        ),
+      () => localFallback.importMembersCsv(treeId, rows),
+    ),
 
-  createRelationship: async (
+  createRelationship: (
     treeId: number,
     payload: {
       fromMemberId: number;
@@ -128,124 +196,172 @@ export const api = {
       verificationSource?: string;
       notes?: string;
     },
-  ) => {
-    const res = await authFetch(`/api/trees/${treeId}/relationships`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    return parseJson<{ relationship: unknown }>(res);
-  },
+  ) =>
+    withFallback(
+      async () =>
+        parseJson<{ relationship: unknown }>(
+          await authFetch(`/api/trees/${treeId}/relationships`, {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          }),
+        ),
+      () => localFallback.createRelationship(treeId, payload),
+    ),
 
-  deleteRelationship: async (treeId: number, relId: number) => {
-    const res = await authFetch(`/api/trees/${treeId}/relationships/${relId}`, {
-      method: 'DELETE',
-    });
-    return parseJson<{ deleted: boolean }>(res);
-  },
+  deleteRelationship: (treeId: number, relId: number) =>
+    withFallback(
+      async () =>
+        parseJson<{ deleted: boolean }>(
+          await authFetch(`/api/trees/${treeId}/relationships/${relId}`, { method: 'DELETE' }),
+        ),
+      () => localFallback.deleteRelationship(treeId, relId),
+    ),
 
-  createStory: async (treeId: number, payload: Record<string, unknown>) => {
-    const res = await authFetch(`/api/trees/${treeId}/stories`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    return parseJson<{ story: unknown }>(res);
-  },
+  createStory: (treeId: number, payload: Record<string, unknown>) =>
+    withFallback(
+      async () =>
+        parseJson<{ story: unknown }>(
+          await authFetch(`/api/trees/${treeId}/stories`, {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          }),
+        ),
+      () => localFallback.createStory(treeId, payload),
+    ),
 
-  deleteStory: async (treeId: number, storyId: number) => {
-    const res = await authFetch(`/api/trees/${treeId}/stories/${storyId}`, {
-      method: 'DELETE',
-    });
-    return parseJson<{ deleted: boolean }>(res);
-  },
+  deleteStory: (treeId: number, storyId: number) =>
+    withFallback(
+      async () =>
+        parseJson<{ deleted: boolean }>(
+          await authFetch(`/api/trees/${treeId}/stories/${storyId}`, { method: 'DELETE' }),
+        ),
+      () => localFallback.deleteStory(treeId, storyId),
+    ),
 
-  inviteCollaborator: async (treeId: number, email: string, role: string) => {
-    const res = await authFetch(`/api/trees/${treeId}/collaborators`, {
-      method: 'POST',
-      body: JSON.stringify({ email, role }),
-    });
-    return parseJson<{ collaborator: unknown }>(res);
-  },
+  inviteCollaborator: (treeId: number, email: string, role: string) =>
+    withFallback(
+      async () =>
+        parseJson<{ collaborator: unknown }>(
+          await authFetch(`/api/trees/${treeId}/collaborators`, {
+            method: 'POST',
+            body: JSON.stringify({ email, role }),
+          }),
+        ),
+      () => localFallback.inviteCollaborator(treeId, email, role),
+    ),
 
-  updateCollaborator: async (
+  updateCollaborator: (
     treeId: number,
     collabId: number,
     payload: { role?: string; revoke?: boolean },
-  ) => {
-    const res = await authFetch(`/api/trees/${treeId}/collaborators/${collabId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
-    return parseJson<{ collaborator: unknown }>(res);
-  },
+  ) =>
+    withFallback(
+      async () =>
+        parseJson<{ collaborator: unknown }>(
+          await authFetch(`/api/trees/${treeId}/collaborators/${collabId}`, {
+            method: 'PATCH',
+            body: JSON.stringify(payload),
+          }),
+        ),
+      () => localFallback.updateCollaborator(treeId, collabId, payload),
+    ),
 
-  // Arisan
-  createArisanGroup: async (payload: Record<string, unknown>) => {
-    const res = await authFetch('/api/arisan', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    return parseJson<{ group: { id: number } }>(res);
-  },
+  createArisanGroup: (payload: Record<string, unknown>) =>
+    withFallback(
+      async () =>
+        parseJson<{ group: { id: number } }>(
+          await authFetch('/api/arisan', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          }),
+        ),
+      () => localFallback.createArisanGroup(payload),
+    ),
 
-  getArisanDetail: async (groupId: number): Promise<ArisanGroupDetail> => {
-    const res = await authFetch(`/api/arisan/${groupId}`);
-    return parseJson<ArisanGroupDetail>(res);
-  },
+  getArisanDetail: (groupId: number) =>
+    withFallback<ArisanGroupDetail>(
+      async () => parseJson<ArisanGroupDetail>(await authFetch(`/api/arisan/${groupId}`)),
+      () => localFallback.getArisanDetail(groupId),
+    ),
 
-  addArisanMember: async (groupId: number, payload: Record<string, unknown>) => {
-    const res = await authFetch(`/api/arisan/${groupId}/members`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    return parseJson<{ member: unknown }>(res);
-  },
+  addArisanMember: (groupId: number, payload: Record<string, unknown>) =>
+    withFallback(
+      async () =>
+        parseJson<{ member: unknown }>(
+          await authFetch(`/api/arisan/${groupId}/members`, {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          }),
+        ),
+      () => localFallback.addArisanMember(groupId, payload),
+    ),
 
-  createArisanPeriod: async (groupId: number, payload: Record<string, unknown>) => {
-    const res = await authFetch(`/api/arisan/${groupId}/periods`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    return parseJson<{ period: unknown }>(res);
-  },
+  createArisanPeriod: (groupId: number, payload: Record<string, unknown>) =>
+    withFallback(
+      async () =>
+        parseJson<{ period: unknown }>(
+          await authFetch(`/api/arisan/${groupId}/periods`, {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          }),
+        ),
+      () => localFallback.createArisanPeriod(groupId, payload),
+    ),
 
-  recordArisanPayment: async (groupId: number, payload: Record<string, unknown>) => {
-    const res = await authFetch(`/api/arisan/${groupId}/payments`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    return parseJson<{ payment: unknown }>(res);
-  },
+  recordArisanPayment: (groupId: number, payload: Record<string, unknown>) =>
+    withFallback(
+      async () =>
+        parseJson<{ payment: unknown }>(
+          await authFetch(`/api/arisan/${groupId}/payments`, {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          }),
+        ),
+      () => localFallback.recordArisanPayment(groupId, payload),
+    ),
 
-  reverseArisanPayment: async (groupId: number, paymentId: number, reason: string) => {
-    const res = await authFetch(`/api/arisan/${groupId}/payments/${paymentId}/reverse`, {
-      method: 'POST',
-      body: JSON.stringify({ reason }),
-    });
-    return parseJson<{ reversed: boolean }>(res);
-  },
+  reverseArisanPayment: (groupId: number, paymentId: number, reason: string) =>
+    withFallback(
+      async () =>
+        parseJson<{ reversed: boolean }>(
+          await authFetch(`/api/arisan/${groupId}/payments/${paymentId}/reverse`, {
+            method: 'POST',
+            body: JSON.stringify({ reason }),
+          }),
+        ),
+      () => localFallback.reverseArisanPayment(groupId, paymentId, reason),
+    ),
 
-  createCashTransaction: async (groupId: number, payload: Record<string, unknown>) => {
-    const res = await authFetch(`/api/arisan/${groupId}/transactions`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    return parseJson<{ transaction: unknown }>(res);
-  },
+  createCashTransaction: (groupId: number, payload: Record<string, unknown>) =>
+    withFallback(
+      async () =>
+        parseJson<{ transaction: unknown }>(
+          await authFetch(`/api/arisan/${groupId}/transactions`, {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          }),
+        ),
+      () => localFallback.createCashTransaction(groupId, payload),
+    ),
 
-  assignArisanWinner: async (
-    groupId: number,
-    periodId: number,
-    payload: Record<string, unknown>,
-  ) => {
-    const res = await authFetch(`/api/arisan/${groupId}/periods/${periodId}/winner`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    return parseJson<{ period: unknown; winner: { displayName: string } }>(res);
-  },
+  assignArisanWinner: (groupId: number, periodId: number, payload: Record<string, unknown>) =>
+    withFallback(
+      async () =>
+        parseJson<{ period: unknown; winner: { displayName: string } }>(
+          await authFetch(`/api/arisan/${groupId}/periods/${periodId}/winner`, {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          }),
+        ),
+      () => localFallback.assignArisanWinner(groupId, periodId, payload),
+    ),
 
-  archiveArisanGroup: async (groupId: number) => {
-    const res = await authFetch(`/api/arisan/${groupId}`, { method: 'DELETE' });
-    return parseJson<{ archived: boolean }>(res);
-  },
+  archiveArisanGroup: (groupId: number) =>
+    withFallback(
+      async () =>
+        parseJson<{ archived: boolean }>(
+          await authFetch(`/api/arisan/${groupId}`, { method: 'DELETE' }),
+        ),
+      () => localFallback.archiveArisanGroup(groupId),
+    ),
 };

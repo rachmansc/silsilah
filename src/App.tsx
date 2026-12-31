@@ -17,7 +17,15 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { auth, logOut, signInWithGoogle } from './lib/firebase.ts';
+import {
+  auth,
+  completeGoogleRedirectSignIn,
+  logOut,
+  parseGoogleAuthError,
+  signInWithGoogle,
+  signInWithGoogleRedirect,
+  type ParsedAuthError,
+} from './lib/firebase.ts';
 import { api } from './lib/api.ts';
 import type {
   ArisanGroupSummary,
@@ -61,7 +69,7 @@ export default function App() {
   const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<ParsedAuthError | null>(null);
 
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [trees, setTrees] = useState<FamilyTreeSummary[]>([]);
@@ -89,6 +97,9 @@ export default function App() {
   const [savingAccount, setSavingAccount] = useState(false);
 
   useEffect(() => {
+    completeGoogleRedirectSignIn().catch((err) => {
+      setAuthError(parseGoogleAuthError(err));
+    });
     const unsub = onAuthStateChanged(auth, (u) => {
       setFbUser(u);
       setAuthReady(true);
@@ -159,12 +170,19 @@ export default function App() {
     try {
       await signInWithGoogle();
     } catch (err) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : 'Gagal masuk dengan Google. Pastikan popup tidak diblokir browser.',
-      );
+      setAuthError(parseGoogleAuthError(err));
     } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleSignInRedirect = async () => {
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      await signInWithGoogleRedirect();
+    } catch (err) {
+      setAuthError(parseGoogleAuthError(err));
       setSigningIn(false);
     }
   };
@@ -240,7 +258,14 @@ export default function App() {
   }
 
   if (!fbUser) {
-    return <LandingView onSignIn={handleSignIn} signingIn={signingIn} authError={authError} />;
+    return (
+      <LandingView
+        onSignIn={handleSignIn}
+        onSignInRedirect={handleSignInRedirect}
+        signingIn={signingIn}
+        authError={authError}
+      />
+    );
   }
 
   const activeTree = trees.find((t) => t.id === activeTreeId) ?? null;
