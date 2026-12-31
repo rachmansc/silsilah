@@ -93,6 +93,7 @@ export interface FamilyStory {
   mediaCaption: string;
   mediaType: 'story' | 'photo' | 'document';
   privacyLevel: PrivacyLevel;
+  isHighlighted: boolean;
   createdAt: string;
 }
 

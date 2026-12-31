@@ -29,6 +29,10 @@ async function parseJson<T>(res: Response): Promise<T> {
     throw new StaticHostError();
   }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 503 && data?.code === 'DB_NOT_CONFIGURED') {
+    staticHostFallback = true;
+    throw new StaticHostError();
+  }
   if (!res.ok) {
     throw new Error(data.error || `Permintaan gagal (${res.status})`);
   }
@@ -64,7 +68,36 @@ export const api = {
 
   bootstrap: () =>
     withFallback<BootstrapResponse>(
-      async () => parseJson<BootstrapResponse>(await authFetch('/api/bootstrap')),
+      async () => {
+        const initial = parseJson<BootstrapResponse>(await authFetch('/api/bootstrap'));
+        const data = await initial;
+
+        // If the user previously created data in local browser storage before PostgreSQL was connected,
+        // automatically migrate it into PostgreSQL once so no existing data is lost.
+        const unsynced = localFallback.getUnsyncedSnapshot();
+        if (unsynced) {
+          try {
+            const syncRes = await authFetch('/api/sync-local', {
+              method: 'POST',
+              body: JSON.stringify(unsynced),
+            });
+            if (syncRes.ok) {
+              localFallback.markSyncedToDatabase();
+              const syncResult = (await syncRes.json()) as {
+                migratedTrees?: number;
+                migratedArisanGroups?: number;
+              };
+              if ((syncResult.migratedTrees ?? 0) > 0 || (syncResult.migratedArisanGroups ?? 0) > 0) {
+                return parseJson<BootstrapResponse>(await authFetch('/api/bootstrap'));
+              }
+            }
+          } catch {
+            // Non-blocking: retry on next bootstrap if transient error occurs
+          }
+        }
+
+        return data;
+      },
       () => localFallback.bootstrap(),
     ),
 
@@ -227,6 +260,18 @@ export const api = {
           }),
         ),
       () => localFallback.createStory(treeId, payload),
+    ),
+
+  toggleStoryHighlight: (treeId: number, storyId: number, isHighlighted: boolean) =>
+    withFallback(
+      async () =>
+        parseJson<{ story: unknown }>(
+          await authFetch(`/api/trees/${treeId}/stories/${storyId}/highlight`, {
+            method: 'PATCH',
+            body: JSON.stringify({ isHighlighted }),
+          }),
+        ),
+      () => localFallback.toggleStoryHighlight(treeId, storyId, isHighlighted),
     ),
 
   deleteStory: (treeId: number, storyId: number) =>

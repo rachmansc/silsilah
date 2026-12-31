@@ -46,6 +46,7 @@ import { RelationshipsManager } from './components/RelationshipsManager.tsx';
 import { StoriesGallery } from './components/StoriesGallery.tsx';
 import { ArisanModule } from './components/ArisanModule.tsx';
 import { AccessAndExportView } from './components/AccessAndExportView.tsx';
+import { SectionEmptyState } from './components/SectionEmptyState.tsx';
 import { getInitials } from './utils/kinship.ts';
 
 const SECTION_TITLES: Record<AppSection, string> = {
@@ -83,6 +84,7 @@ export default function App() {
   const [privacyMaskLiving, setPrivacyMaskLiving] = useState(false);
   const [selectedMember, setSelectedMember] = useState<FamilyMember | null>(null);
   const [loadingApp, setLoadingApp] = useState(false);
+  const [loadingTreeDetail, setLoadingTreeDetail] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
 
   // Modals & Drawers
@@ -133,6 +135,7 @@ export default function App() {
   }, []);
 
   const loadTreeDetail = useCallback(async (treeId: number) => {
+    setLoadingTreeDetail(true);
     try {
       const detail = await api.getTreeDetail(treeId);
       setTreeDetail(detail);
@@ -141,6 +144,8 @@ export default function App() {
       );
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : 'Gagal memuat detail pohon keluarga.');
+    } finally {
+      setLoadingTreeDetail(false);
     }
   }, []);
 
@@ -201,7 +206,7 @@ export default function App() {
       setNewTreeDesc('');
       setNewTreeVis('private');
       await loadBootstrap(res.tree.id);
-      setSection('tree');
+      setSection((curr) => (curr === 'dashboard' ? 'tree' : curr));
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : 'Gagal membuat pohon keluarga.');
     }
@@ -458,6 +463,8 @@ export default function App() {
               user={userProfile}
               trees={trees}
               activeTree={activeTree}
+              stories={treeDetail?.stories ?? []}
+              canEditStories={Boolean(treeDetail && treeDetail.tree.role !== 'viewer')}
               arisanGroups={arisanGroups}
               recentActivity={recentActivity}
               privacyMaskLiving={privacyMaskLiving}
@@ -466,6 +473,11 @@ export default function App() {
               onNavigate={(target) => setSection(target)}
               onSelectTree={(id) => setActiveTreeId(id)}
               onSelectArisan={(id) => setSelectedArisanId(id)}
+              onToggleStoryHighlight={async (storyId, isHighlighted) => {
+                if (!activeTreeId) return;
+                await api.toggleStoryHighlight(activeTreeId, storyId, isHighlighted);
+                await refreshActiveTree();
+              }}
               onOpenCreateTree={() => setCreateTreeOpen(true)}
               onSeedDemo={handleSeedDemo}
               seedingDemo={seedingDemo}
@@ -484,30 +496,71 @@ export default function App() {
                   onRefreshBootstrap={() => loadBootstrap(activeTreeId)}
                 />
               ) : !activeTree || !treeDetail ? (
-                <div className="rounded-3xl bg-white p-10 text-center border border-blue-100 space-y-3">
-                  <p className="text-base font-extrabold text-[#0f2444]">
-                    {loadingApp ? 'Memuat pohon keluarga...' : 'Belum Ada Pohon Keluarga Aktif'}
-                  </p>
-                  {!loadingApp && (
-                    <div className="flex flex-wrap justify-center gap-3 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setCreateTreeOpen(true)}
-                        className="rounded-xl bg-[#1d5fd1] px-4 py-2.5 text-xs font-bold text-white cursor-pointer"
-                      >
-                        + Buat Pohon Pertama
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleSeedDemo}
-                        disabled={seedingDemo}
-                        className="rounded-xl bg-[#dce9ff] px-4 py-2.5 text-xs font-bold text-[#143466] cursor-pointer"
-                      >
-                        {seedingDemo ? 'Memuat...' : 'Muat Contoh Santoso'}
-                      </button>
+                section === 'audit' ? (
+                  <div className="rounded-3xl bg-white p-5 sm:p-6 border border-blue-100 shadow-xs space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-base font-extrabold text-[#0f2444]">
+                          Riwayat Aktivitas & Log Audit
+                        </h2>
+                        <p className="text-xs text-slate-500">
+                          Catatan perubahan silsilah, galeri, dan arisan keluarga pada akun Anda.
+                        </p>
+                      </div>
                     </div>
-                  )}
-                </div>
+                    {recentActivity.length === 0 ? (
+                      <p className="rounded-2xl bg-[#f6f9ff] p-6 text-center text-xs text-slate-500">
+                        Belum ada catatan aktivitas. Aktivitas akan muncul otomatis setelah Anda
+                        membuat pohon keluarga atau kelompok arisan.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-blue-50">
+                        {recentActivity.map((log) => (
+                          <div key={log.id} className="py-3 flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-[#0f2444]">{log.summary}</p>
+                              <p className="text-xs text-slate-500">
+                                {log.actorName} · {log.action}
+                              </p>
+                            </div>
+                            <span className="shrink-0 text-[11px] font-mono-num text-slate-400">
+                              {new Date(log.createdAt).toLocaleString('id-ID')}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : loadingApp || (activeTree && loadingTreeDetail) ? (
+                  <div className="rounded-3xl bg-white p-10 text-center border border-blue-100 space-y-2">
+                    <p className="text-sm font-extrabold text-[#0f2444]">
+                      {activeTree
+                        ? `Memuat data ${activeTree.name}...`
+                        : 'Memuat data AkarKeluarga...'}
+                    </p>
+                    <p className="text-xs text-slate-500">Mohon tunggu sebentar.</p>
+                  </div>
+                ) : activeTree ? (
+                  <div className="rounded-3xl bg-white p-10 text-center border border-blue-100 space-y-3">
+                    <p className="text-base font-extrabold text-[#0f2444]">
+                      Gagal Memuat Detail {activeTree.name}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => loadTreeDetail(activeTree.id)}
+                      className="rounded-xl bg-[#1d5fd1] px-4 py-2.5 text-xs font-bold text-white cursor-pointer"
+                    >
+                      Muat Ulang Data
+                    </button>
+                  </div>
+                ) : (
+                  <SectionEmptyState
+                    section={section}
+                    onOpenCreateTree={() => setCreateTreeOpen(true)}
+                    onSeedDemo={handleSeedDemo}
+                    seedingDemo={seedingDemo}
+                  />
+                )
               ) : section === 'tree' ? (
                 <FamilyTreeCanvas
                   treeName={treeDetail.tree.name}
@@ -567,6 +620,10 @@ export default function App() {
                   stories={treeDetail.stories}
                   onCreateStory={async (payload) => {
                     await api.createStory(treeDetail.tree.id, payload);
+                    await refreshActiveTree();
+                  }}
+                  onToggleHighlight={async (storyId, isHighlighted) => {
+                    await api.toggleStoryHighlight(treeDetail.tree.id, storyId, isHighlighted);
                     await refreshActiveTree();
                   }}
                   onDeleteStory={async (storyId) => {

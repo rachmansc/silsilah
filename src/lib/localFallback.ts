@@ -188,6 +188,43 @@ function buildArisanSummary(
 }
 
 export const localFallback = {
+  getUnsyncedSnapshot() {
+    if (typeof window === 'undefined') return null;
+    const uid = auth.currentUser?.uid;
+    if (!uid) return null;
+    const syncedKey = `akarkeluarga_synced_v1_${uid}`;
+    if (window.localStorage.getItem(syncedKey)) return null;
+    const raw = window.localStorage.getItem(`akarkeluarga_store_v1_${uid}`);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as LocalStore;
+      const hasTrees = Array.isArray(parsed.trees) && parsed.trees.some((t) => !t.archivedAt);
+      const hasArisan =
+        Array.isArray(parsed.arisanGroups) && parsed.arisanGroups.some((g) => g.status !== 'archived');
+      if (!hasTrees && !hasArisan) return null;
+      return {
+        trees: parsed.trees ?? [],
+        members: parsed.members ?? [],
+        relationships: parsed.relationships ?? [],
+        stories: parsed.stories ?? [],
+        arisanGroups: parsed.arisanGroups ?? [],
+        arisanMembers: parsed.arisanMembers ?? [],
+        arisanPeriods: parsed.arisanPeriods ?? [],
+        arisanPayments: parsed.arisanPayments ?? [],
+        arisanTransactions: parsed.arisanTransactions ?? [],
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  markSyncedToDatabase() {
+    if (typeof window === 'undefined') return;
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+    window.localStorage.setItem(`akarkeluarga_synced_v1_${uid}`, new Date().toISOString());
+  },
+
   bootstrap() {
     const store = loadStore();
     return {
@@ -259,7 +296,9 @@ export const localFallback = {
       tree: buildTreeSummary(store, t),
       members: store.members.filter((m) => m.familyTreeId === treeId),
       relationships: store.relationships.filter((r) => r.familyTreeId === treeId),
-      stories: store.stories.filter((s) => s.familyTreeId === treeId),
+      stories: store.stories
+        .filter((s) => s.familyTreeId === treeId)
+        .map((s) => ({ ...s, isHighlighted: Boolean(s.isHighlighted) })),
       collaborators: store.collaborators.filter((c) => c.familyTreeId === treeId),
       auditLogs: store.auditLogs.filter((l) => l.familyTreeId === treeId),
     };
@@ -480,9 +519,30 @@ export const localFallback = {
       mediaCaption: String(payload.mediaCaption ?? ''),
       mediaType: (payload.mediaType as FamilyStory['mediaType']) || 'story',
       privacyLevel: (payload.privacyLevel as FamilyStory['privacyLevel']) || 'family',
+      isHighlighted: Boolean(payload.isHighlighted && payload.mediaUrl),
       createdAt: new Date().toISOString(),
     };
     store.stories.unshift(story);
+    saveStore(store);
+    return { story };
+  },
+
+  toggleStoryHighlight(treeId: number, storyId: number, isHighlighted: boolean) {
+    const store = loadStore();
+    const story = store.stories.find((s) => s.familyTreeId === treeId && s.id === storyId);
+    if (!story) throw new Error('Cerita/media tidak ditemukan.');
+    if (isHighlighted && !story.mediaUrl) {
+      throw new Error('Hanya item galeri yang memiliki gambar yang dapat dijadikan highlight.');
+    }
+    story.isHighlighted = isHighlighted;
+    pushAudit(store, {
+      familyTreeId: treeId,
+      arisanGroupId: null,
+      action: isHighlighted ? 'HIGHLIGHT_STORY' : 'UNHIGHLIGHT_STORY',
+      entityType: 'family_story',
+      entityId: String(storyId),
+      summary: `${isHighlighted ? 'Memilih' : 'Menghapus'} "${story.title}" ${isHighlighted ? 'sebagai' : 'dari'} highlight galeri`,
+    });
     saveStore(store);
     return { story };
   },

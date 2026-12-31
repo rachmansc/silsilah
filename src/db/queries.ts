@@ -600,6 +600,7 @@ export async function getTreeDetail(userId: number, treeId: number): Promise<Tre
           mediaCaption: s.mediaCaption,
           mediaType: s.mediaType as 'story' | 'photo' | 'document',
           privacyLevel: s.privacyLevel as FamilyMember['privacyLevel'],
+          isHighlighted: Boolean(s.isHighlighted),
           createdAt: s.createdAt.toISOString(),
         })),
       collaborators: collabRows.map((c) => ({
@@ -1162,6 +1163,7 @@ export async function createStory(
     mediaCaption?: string;
     mediaType?: 'story' | 'photo' | 'document';
     privacyLevel?: string;
+    isHighlighted?: boolean;
   },
 ) {
   try {
@@ -1169,6 +1171,7 @@ export async function createStory(
     const title = payload.title.trim();
     if (!title) throw new AppError(400, 'Judul cerita/media wajib diisi.');
 
+    const safeMediaUrl = sanitizeSafeUrl(payload.mediaUrl);
     const inserted = await db
       .insert(familyStories)
       .values({
@@ -1177,7 +1180,7 @@ export async function createStory(
         title: title.slice(0, 160),
         content: (payload.content ?? '').trim().slice(0, 4000),
         eventDate: (payload.eventDate ?? '').trim().slice(0, 32),
-        mediaUrl: sanitizeSafeUrl(payload.mediaUrl),
+        mediaUrl: safeMediaUrl,
         mediaCaption: (payload.mediaCaption ?? '').trim().slice(0, 240),
         mediaType: ['story', 'photo', 'document'].includes(payload.mediaType ?? '')
           ? payload.mediaType!
@@ -1185,6 +1188,7 @@ export async function createStory(
         privacyLevel: ['public', 'family', 'private'].includes(payload.privacyLevel ?? '')
           ? payload.privacyLevel!
           : 'family',
+        isHighlighted: Boolean(payload.isHighlighted && safeMediaUrl),
         createdBy: userId,
       })
       .returning();
@@ -1202,6 +1206,47 @@ export async function createStory(
     return inserted[0];
   } catch (error) {
     wrapDbError('createStory', error);
+  }
+}
+
+export async function toggleStoryHighlight(
+  userId: number,
+  actorName: string,
+  treeId: number,
+  storyId: number,
+  isHighlighted: boolean,
+) {
+  try {
+    await assertTreeRole(userId, treeId, 'editor');
+    const existing = await db
+      .select()
+      .from(familyStories)
+      .where(and(eq(familyStories.id, storyId), eq(familyStories.familyTreeId, treeId)))
+      .limit(1);
+    if (existing.length === 0) throw new AppError(404, 'Cerita/media tidak ditemukan.');
+    if (isHighlighted && !existing[0].mediaUrl) {
+      throw new AppError(400, 'Hanya item galeri yang memiliki gambar yang dapat dijadikan highlight.');
+    }
+
+    const updated = await db
+      .update(familyStories)
+      .set({ isHighlighted })
+      .where(and(eq(familyStories.id, storyId), eq(familyStories.familyTreeId, treeId)))
+      .returning();
+
+    await logAudit({
+      familyTreeId: treeId,
+      actorUserId: userId,
+      actorName,
+      action: isHighlighted ? 'HIGHLIGHT_STORY' : 'UNHIGHLIGHT_STORY',
+      entityType: 'family_story',
+      entityId: storyId,
+      summary: `${isHighlighted ? 'Memilih' : 'Menghapus'} "${existing[0].title}" ${isHighlighted ? 'sebagai' : 'dari'} highlight galeri`,
+    });
+
+    return updated[0];
+  } catch (error) {
+    wrapDbError('toggleStoryHighlight', error);
   }
 }
 
@@ -2910,5 +2955,402 @@ export async function seedSampleFamilyWorkspace(userId: number, actorName: strin
     return { treeId: tree.id, arisanGroupId: arisanGroup.id };
   } catch (error) {
     wrapDbError('seedSampleFamilyWorkspace', error);
+  }
+}
+
+export interface LocalSnapshotPayload {
+  trees?: Array<{
+    id: number;
+    name: string;
+    description?: string;
+    visibility?: string;
+    archivedAt?: string | null;
+  }>;
+  members?: Array<{
+    id: number;
+    familyTreeId: number;
+    fullName: string;
+    nickname?: string;
+    gender?: string;
+    birthDate?: string;
+    birthDateIsEstimated?: boolean;
+    deathDate?: string;
+    deathDateIsEstimated?: boolean;
+    isLiving?: boolean;
+    birthPlace?: string;
+    residence?: string;
+    occupation?: string;
+    education?: string;
+    biography?: string;
+    profilePhotoUrl?: string;
+    privacyLevel?: string;
+    dataStatus?: string;
+    branchName?: string;
+    notes?: string;
+    archivedAt?: string | null;
+  }>;
+  relationships?: Array<{
+    familyTreeId: number;
+    fromMemberId: number;
+    toMemberId: number;
+    relationshipType: string;
+    subtype?: string;
+    startDate?: string;
+    endDate?: string;
+    verificationSource?: string;
+    notes?: string;
+  }>;
+  stories?: Array<{
+    familyTreeId: number;
+    memberId?: number | null;
+    title: string;
+    content?: string;
+    eventDate?: string;
+    mediaUrl?: string;
+    mediaCaption?: string;
+    mediaType?: string;
+    privacyLevel?: string;
+    isHighlighted?: boolean;
+  }>;
+  arisanGroups?: Array<{
+    id: number;
+    familyTreeId?: number | null;
+    name: string;
+    description?: string;
+    contributionAmount: number;
+    currency?: string;
+    frequency?: string;
+    dueDay?: number;
+    penaltyEnabled?: boolean;
+    penaltyAmount?: number;
+    drawMethod?: string;
+    rules?: string;
+    status?: string;
+  }>;
+  arisanMembers?: Array<{
+    id: number;
+    groupId: number;
+    familyMemberId?: number | null;
+    displayName: string;
+    contactNote?: string;
+    role?: string;
+    sequenceNumber?: number;
+    status?: string;
+  }>;
+  arisanPeriods?: Array<{
+    id: number;
+    groupId: number;
+    periodNumber: number;
+    title: string;
+    dueDate: string;
+    meetingDate?: string;
+    contributionAmount: number;
+    status?: string;
+    winnerMemberId?: number | null;
+    payoutAmount?: number;
+    drawMethodUsed?: string;
+    drawExecutedBy?: string;
+    drawNotes?: string;
+  }>;
+  arisanPayments?: Array<{
+    id: number;
+    groupId: number;
+    periodId: number;
+    arisanMemberId: number;
+    amount: number;
+    penaltyPaid?: number;
+    paidAt: string;
+    method?: string;
+    status?: string;
+    isOverpayment?: boolean;
+    proofUrl?: string;
+    notes?: string;
+    verifiedBy?: string;
+    isReversed?: boolean;
+    reversalReason?: string;
+  }>;
+  arisanTransactions?: Array<{
+    groupId: number;
+    type: string;
+    category: string;
+    amount: number;
+    signedDelta: number;
+    transactionDate: string;
+    description?: string;
+    referencePaymentId?: number | null;
+    recordedBy?: string;
+  }>;
+}
+
+export async function importLocalSnapshot(
+  userId: number,
+  actorName: string,
+  payload: LocalSnapshotPayload,
+) {
+  try {
+    const existingTrees = await listUserTrees(userId);
+    const existingTreeNames = new Set(existingTrees.map((t) => t.name.trim().toLowerCase()));
+    const existingGroups = await listArisanGroups(userId);
+    const existingGroupNames = new Set(existingGroups.map((g) => g.name.trim().toLowerCase()));
+
+    const treeIdMap = new Map<number, number>();
+    const memberIdMap = new Map<number, number>();
+    const groupIdMap = new Map<number, number>();
+    const arisanMemberIdMap = new Map<number, number>();
+    const periodIdMap = new Map<number, number>();
+    const paymentIdMap = new Map<number, number>();
+
+    let migratedTrees = 0;
+    let migratedArisanGroups = 0;
+
+    for (const t of payload.trees ?? []) {
+      const cleanName = String(t.name ?? '').trim();
+      if (!cleanName || t.archivedAt) continue;
+      if (existingTreeNames.has(cleanName.toLowerCase())) continue;
+
+      const [insertedTree] = await db
+        .insert(familyTrees)
+        .values({
+          ownerId: userId,
+          name: cleanName.slice(0, 120),
+          description: String(t.description ?? '').trim().slice(0, 1000),
+          visibility: ['private', 'members', 'public_limited'].includes(t.visibility ?? '')
+            ? t.visibility!
+            : 'private',
+        })
+        .returning();
+
+      await db.insert(familyTreeMembers).values({
+        familyTreeId: insertedTree.id,
+        userId,
+        role: 'owner',
+        status: 'active',
+        joinedAt: new Date(),
+      });
+
+      treeIdMap.set(t.id, insertedTree.id);
+      existingTreeNames.add(cleanName.toLowerCase());
+      migratedTrees++;
+
+      const treeMembers = (payload.members ?? []).filter((m) => m.familyTreeId === t.id);
+      for (const m of treeMembers) {
+        const fullName = String(m.fullName ?? '').trim();
+        if (!fullName) continue;
+        const [insertedMember] = await db
+          .insert(familyMembers)
+          .values({
+            familyTreeId: insertedTree.id,
+            fullName: fullName.slice(0, 160),
+            nickname: String(m.nickname ?? '').slice(0, 80),
+            gender: String(m.gender ?? '').slice(0, 20),
+            birthDate: String(m.birthDate ?? '').slice(0, 32),
+            birthDateIsEstimated: Boolean(m.birthDateIsEstimated),
+            deathDate: String(m.deathDate ?? '').slice(0, 32),
+            deathDateIsEstimated: Boolean(m.deathDateIsEstimated),
+            isLiving: m.isLiving !== undefined ? Boolean(m.isLiving) : true,
+            birthPlace: String(m.birthPlace ?? '').slice(0, 120),
+            residence: String(m.residence ?? '').slice(0, 160),
+            occupation: String(m.occupation ?? '').slice(0, 120),
+            education: String(m.education ?? '').slice(0, 120),
+            biography: String(m.biography ?? '').slice(0, 4000),
+            profilePhotoUrl: sanitizeSafeUrl(m.profilePhotoUrl),
+            privacyLevel: ['public', 'family', 'private'].includes(m.privacyLevel ?? '')
+              ? m.privacyLevel!
+              : 'family',
+            dataStatus: ['confirmed', 'estimated', 'unknown'].includes(m.dataStatus ?? '')
+              ? m.dataStatus!
+              : 'confirmed',
+            branchName: String(m.branchName ?? '').slice(0, 100),
+            notes: String(m.notes ?? '').slice(0, 2000),
+            createdBy: userId,
+            archivedAt: m.archivedAt ? new Date(m.archivedAt) : null,
+          })
+          .returning();
+        memberIdMap.set(m.id, insertedMember.id);
+      }
+
+      const treeRels = (payload.relationships ?? []).filter((r) => r.familyTreeId === t.id);
+      for (const r of treeRels) {
+        const fromId = memberIdMap.get(r.fromMemberId);
+        const toId = memberIdMap.get(r.toMemberId);
+        if (!fromId || !toId || fromId === toId) continue;
+        await db.insert(familyRelationships).values({
+          familyTreeId: insertedTree.id,
+          fromMemberId: fromId,
+          toMemberId: toId,
+          relationshipType: r.relationshipType === 'partner' ? 'partner' : 'parent_child',
+          subtype: String(r.subtype ?? 'biological').slice(0, 32),
+          startDate: String(r.startDate ?? '').slice(0, 32),
+          endDate: String(r.endDate ?? '').slice(0, 32),
+          verificationSource: String(r.verificationSource ?? '').slice(0, 160),
+          notes: String(r.notes ?? '').slice(0, 500),
+          createdBy: userId,
+        });
+      }
+
+      const treeStories = (payload.stories ?? []).filter((s) => s.familyTreeId === t.id);
+      for (const s of treeStories) {
+        const title = String(s.title ?? '').trim();
+        if (!title) continue;
+        const safeMedia = sanitizeSafeUrl(s.mediaUrl);
+        await db.insert(familyStories).values({
+          familyTreeId: insertedTree.id,
+          memberId: s.memberId ? (memberIdMap.get(s.memberId) ?? null) : null,
+          title: title.slice(0, 160),
+          content: String(s.content ?? '').slice(0, 4000),
+          eventDate: String(s.eventDate ?? '').slice(0, 32),
+          mediaUrl: safeMedia,
+          mediaCaption: String(s.mediaCaption ?? '').slice(0, 240),
+          mediaType: ['story', 'photo', 'document'].includes(s.mediaType ?? '')
+            ? s.mediaType!
+            : 'story',
+          privacyLevel: ['public', 'family', 'private'].includes(s.privacyLevel ?? '')
+            ? s.privacyLevel!
+            : 'family',
+          isHighlighted: Boolean(s.isHighlighted && safeMedia),
+          createdBy: userId,
+        });
+      }
+    }
+
+    for (const g of payload.arisanGroups ?? []) {
+      const cleanName = String(g.name ?? '').trim();
+      if (!cleanName || g.status === 'archived') continue;
+      if (existingGroupNames.has(cleanName.toLowerCase())) continue;
+
+      const [insertedGroup] = await db
+        .insert(arisanGroups)
+        .values({
+          familyTreeId: g.familyTreeId ? (treeIdMap.get(g.familyTreeId) ?? null) : null,
+          ownerId: userId,
+          name: cleanName.slice(0, 120),
+          description: String(g.description ?? '').slice(0, 1000),
+          contributionAmount: Math.max(1, Math.round(Number(g.contributionAmount) || 100000)),
+          currency: 'IDR',
+          frequency: ['monthly', 'biweekly', 'weekly'].includes(g.frequency ?? '')
+            ? g.frequency!
+            : 'monthly',
+          dueDay: Math.min(28, Math.max(1, Number(g.dueDay) || 10)),
+          penaltyEnabled: Boolean(g.penaltyEnabled),
+          penaltyAmount: Math.max(0, Math.round(Number(g.penaltyAmount) || 0)),
+          drawMethod: ['lottery', 'sequence', 'consensus', 'manual'].includes(g.drawMethod ?? '')
+            ? g.drawMethod!
+            : 'lottery',
+          rules: String(g.rules ?? '').slice(0, 2000),
+          status: 'active',
+        })
+        .returning();
+
+      groupIdMap.set(g.id, insertedGroup.id);
+      existingGroupNames.add(cleanName.toLowerCase());
+      migratedArisanGroups++;
+
+      const gMembers = (payload.arisanMembers ?? []).filter((m) => m.groupId === g.id);
+      for (const m of gMembers) {
+        const [insertedAM] = await db
+          .insert(arisanMembers)
+          .values({
+            groupId: insertedGroup.id,
+            familyMemberId: m.familyMemberId ? (memberIdMap.get(m.familyMemberId) ?? null) : null,
+            userId: m.role === 'ketua' ? userId : null,
+            displayName: String(m.displayName ?? 'Peserta').slice(0, 120),
+            contactNote: String(m.contactNote ?? '').slice(0, 160),
+            role: ['ketua', 'bendahara', 'anggota'].includes(m.role ?? '') ? m.role! : 'anggota',
+            sequenceNumber: Math.max(1, Number(m.sequenceNumber) || 1),
+            status: m.status === 'inactive' ? 'inactive' : 'active',
+          })
+          .returning();
+        arisanMemberIdMap.set(m.id, insertedAM.id);
+      }
+
+      const gPeriods = (payload.arisanPeriods ?? []).filter((p) => p.groupId === g.id);
+      for (const p of gPeriods) {
+        const [insertedPeriod] = await db
+          .insert(arisanPeriods)
+          .values({
+            groupId: insertedGroup.id,
+            periodNumber: Math.max(1, Number(p.periodNumber) || 1),
+            title: String(p.title ?? 'Periode').slice(0, 120),
+            dueDate: String(p.dueDate ?? new Date().toISOString().slice(0, 10)).slice(0, 32),
+            meetingDate: String(p.meetingDate ?? '').slice(0, 32),
+            contributionAmount: Math.max(1, Math.round(Number(p.contributionAmount) || 100000)),
+            status: p.status === 'closed' ? 'closed' : 'open',
+            winnerMemberId: p.winnerMemberId
+              ? (arisanMemberIdMap.get(p.winnerMemberId) ?? null)
+              : null,
+            payoutAmount: Math.max(0, Math.round(Number(p.payoutAmount) || 0)),
+            drawMethodUsed: String(p.drawMethodUsed ?? '').slice(0, 40),
+            drawExecutedBy: String(p.drawExecutedBy ?? '').slice(0, 120),
+            drawNotes: String(p.drawNotes ?? '').slice(0, 500),
+          })
+          .returning();
+        periodIdMap.set(p.id, insertedPeriod.id);
+      }
+
+      const gPayments = (payload.arisanPayments ?? []).filter((pay) => pay.groupId === g.id);
+      for (const pay of gPayments) {
+        const newPeriodId = periodIdMap.get(pay.periodId);
+        const newMemberId = arisanMemberIdMap.get(pay.arisanMemberId);
+        if (!newPeriodId || !newMemberId) continue;
+        const [insertedPay] = await db
+          .insert(arisanPayments)
+          .values({
+            groupId: insertedGroup.id,
+            periodId: newPeriodId,
+            arisanMemberId: newMemberId,
+            amount: Math.max(0, Math.round(Number(pay.amount) || 0)),
+            penaltyPaid: Math.max(0, Math.round(Number(pay.penaltyPaid) || 0)),
+            paidAt: String(pay.paidAt ?? new Date().toISOString().slice(0, 10)).slice(0, 32),
+            method: ['transfer', 'tunai', 'ewallet'].includes(pay.method ?? '')
+              ? pay.method!
+              : 'transfer',
+            status: ['paid', 'partial', 'unpaid', 'late'].includes(pay.status ?? '')
+              ? pay.status!
+              : 'paid',
+            isOverpayment: Boolean(pay.isOverpayment),
+            proofUrl: sanitizeSafeUrl(pay.proofUrl),
+            notes: String(pay.notes ?? '').slice(0, 500),
+            verifiedBy: String(pay.verifiedBy ?? actorName).slice(0, 120),
+            isReversed: Boolean(pay.isReversed),
+            reversalReason: String(pay.reversalReason ?? '').slice(0, 300),
+          })
+          .returning();
+        paymentIdMap.set(pay.id, insertedPay.id);
+      }
+
+      const gTx = (payload.arisanTransactions ?? []).filter((tx) => tx.groupId === g.id);
+      for (const tx of gTx) {
+        await db.insert(arisanCashTransactions).values({
+          groupId: insertedGroup.id,
+          type: ['income', 'expense', 'adjustment'].includes(tx.type) ? tx.type : 'income',
+          category: String(tx.category ?? 'Kas').slice(0, 120),
+          amount: Math.max(0, Math.round(Number(tx.amount) || 0)),
+          signedDelta: Math.round(Number(tx.signedDelta) || 0),
+          transactionDate: String(tx.transactionDate ?? new Date().toISOString().slice(0, 10)).slice(
+            0,
+            32,
+          ),
+          description: String(tx.description ?? '').slice(0, 500),
+          referencePaymentId: tx.referencePaymentId
+            ? (paymentIdMap.get(tx.referencePaymentId) ?? null)
+            : null,
+          recordedBy: String(tx.recordedBy ?? actorName).slice(0, 120),
+        });
+      }
+    }
+
+    if (migratedTrees > 0 || migratedArisanGroups > 0) {
+      await logAudit({
+        actorUserId: userId,
+        actorName,
+        action: 'SYNC_LOCAL_DATA',
+        entityType: 'workspace',
+        summary: `Menyinkronkan ${migratedTrees} pohon keluarga dan ${migratedArisanGroups} grup arisan ke database`,
+      });
+    }
+
+    return { migratedTrees, migratedArisanGroups };
+  } catch (error) {
+    wrapDbError('importLocalSnapshot', error);
   }
 }

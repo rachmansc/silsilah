@@ -1,22 +1,30 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Bell,
   BookHeart,
+  Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Download,
   GitBranch,
   History,
+  Image as ImageIcon,
   Link2,
   Lock,
   Plus,
   ShieldCheck,
   Sparkles,
+  Star,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import type {
   ArisanGroupSummary,
   AuditLogEntry,
+  FamilyStory,
   FamilyTreeSummary,
   UserProfile,
 } from '../types/domain.ts';
@@ -37,6 +45,8 @@ interface DashboardHomeProps {
   user: UserProfile;
   trees: FamilyTreeSummary[];
   activeTree: FamilyTreeSummary | null;
+  stories: FamilyStory[];
+  canEditStories: boolean;
   arisanGroups: ArisanGroupSummary[];
   recentActivity: AuditLogEntry[];
   privacyMaskLiving: boolean;
@@ -45,6 +55,7 @@ interface DashboardHomeProps {
   onNavigate: (section: AppSection) => void;
   onSelectTree: (treeId: number) => void;
   onSelectArisan: (groupId: number) => void;
+  onToggleStoryHighlight: (storyId: number, isHighlighted: boolean) => Promise<void>;
   onOpenCreateTree: () => void;
   onSeedDemo: () => Promise<void>;
   seedingDemo: boolean;
@@ -66,6 +77,8 @@ export function DashboardHome({
   user,
   trees,
   activeTree,
+  stories,
+  canEditStories,
   arisanGroups,
   recentActivity,
   privacyMaskLiving,
@@ -74,10 +87,59 @@ export function DashboardHome({
   onNavigate,
   onSelectTree,
   onSelectArisan,
+  onToggleStoryHighlight,
   onOpenCreateTree,
   onSeedDemo,
   seedingDemo,
 }: DashboardHomeProps) {
+  const galleryPhotos = stories.filter((s) => Boolean(s.mediaUrl));
+  const highlightedPhotos = galleryPhotos.filter((s) => s.isHighlighted);
+
+  const [activeSlide, setActiveSlide] = useState(0);
+  const [slidePaused, setSlidePaused] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [togglingPhotoId, setTogglingPhotoId] = useState<number | null>(null);
+  const touchStartXRef = useRef<number | null>(null);
+
+  const slideCount = highlightedPhotos.length;
+  const safeSlideIndex = slideCount > 0 ? activeSlide % slideCount : 0;
+
+  useEffect(() => {
+    setActiveSlide(0);
+  }, [activeTree?.id]);
+
+  useEffect(() => {
+    if (slideCount <= 1 || slidePaused || pickerOpen) return;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
+
+    const timer = window.setInterval(() => {
+      setActiveSlide((prev) => (prev + 1) % slideCount);
+    }, 4500);
+    return () => window.clearInterval(timer);
+  }, [slideCount, slidePaused, pickerOpen]);
+
+  const goPrevSlide = () => {
+    if (slideCount <= 1) return;
+    setActiveSlide((prev) => (prev - 1 + slideCount) % slideCount);
+  };
+
+  const goNextSlide = () => {
+    if (slideCount <= 1) return;
+    setActiveSlide((prev) => (prev + 1) % slideCount);
+  };
+
+  const handleToggleHighlightPhoto = async (photo: FamilyStory) => {
+    if (!canEditStories || togglingPhotoId !== null) return;
+    setTogglingPhotoId(photo.id);
+    try {
+      await onToggleStoryHighlight(photo.id, !photo.isHighlighted);
+    } finally {
+      setTogglingPhotoId(null);
+    }
+  };
   const firstName = user.name.trim().split(/\s+/)[0] || 'Pengguna';
   const totalMembers = activeTree?.memberCount ?? 0;
   const completeMembers = activeTree?.completeCount ?? 0;
@@ -469,6 +531,213 @@ export function DashboardHome({
         </div>
       </section>
 
+      {/* Highlight Galeri Keluarga — Motion Slide Carousel */}
+      <section className="px-4 sm:px-6 space-y-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="truncate text-base font-extrabold tracking-tight text-[#0f2444]">
+              Highlight Galeri
+            </h2>
+            {highlightedPhotos.length > 0 && (
+              <span className="font-mono-num text-xs font-semibold text-slate-500">
+                {highlightedPhotos.length} foto
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            {canEditStories && galleryPhotos.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setPickerOpen(true)}
+                className="inline-flex items-center gap-1 text-xs font-bold text-[#143466] hover:text-[#1d5fd1] cursor-pointer"
+              >
+                <Star className="h-3.5 w-3.5 text-amber-500" />
+                Pilih Foto
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigate('stories')}
+              className="text-xs font-bold text-[#1d5fd1] hover:underline cursor-pointer"
+            >
+              Buka Galeri
+            </button>
+          </div>
+        </div>
+
+        {/* Selected Element Container (section:nth-of-type(4) > div:nth-of-type(2)) */}
+        <div>
+          {highlightedPhotos.length > 0 ? (
+            <div className="space-y-3">
+              <div
+                onMouseEnter={() => setSlidePaused(true)}
+                onMouseLeave={() => setSlidePaused(false)}
+                onTouchStart={(e) => {
+                  touchStartXRef.current = e.touches[0]?.clientX ?? null;
+                  setSlidePaused(true);
+                }}
+                onTouchEnd={(e) => {
+                  const startX = touchStartXRef.current;
+                  const endX = e.changedTouches[0]?.clientX ?? null;
+                  if (startX !== null && endX !== null) {
+                    const delta = startX - endX;
+                    if (delta > 40) goNextSlide();
+                    else if (delta < -40) goPrevSlide();
+                  }
+                  touchStartXRef.current = null;
+                  setSlidePaused(false);
+                }}
+                className="relative aspect-[16/9] sm:aspect-[21/9] w-full overflow-hidden rounded-[24px] bg-[#0b1f3f] shadow-lg shadow-blue-950/15 select-none"
+              >
+                <div
+                  className="flex h-full w-full transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none will-change-transform"
+                  style={{ transform: `translateX(-${safeSlideIndex * 100}%)` }}
+                >
+                  {highlightedPhotos.map((photo, idx) => (
+                    <div
+                      key={photo.id}
+                      className="relative h-full w-full shrink-0 overflow-hidden"
+                    >
+                      <img
+                        src={photo.mediaUrl}
+                        alt={photo.mediaCaption || photo.title}
+                        referrerPolicy="no-referrer"
+                        className={`h-full w-full object-cover transition-transform duration-700 ease-out motion-reduce:transition-none ${
+                          idx === safeSlideIndex ? 'scale-100' : 'scale-105'
+                        }`}
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#081733]/90 via-[#081733]/25 to-transparent"
+                      />
+                      <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5 text-white">
+                        <div className="flex items-end justify-between gap-3">
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="text-[11px] font-semibold text-blue-200/95">
+                              {photo.eventDate ? photo.eventDate : 'Galeri Keluarga'}
+                            </p>
+                            <h3 className="truncate text-base font-extrabold tracking-tight text-white sm:text-lg">
+                              {photo.title}
+                            </h3>
+                            {(photo.mediaCaption || photo.content) && (
+                              <p className="line-clamp-1 text-xs text-blue-100/90">
+                                {photo.mediaCaption || photo.content}
+                              </p>
+                            )}
+                          </div>
+                          <span className="shrink-0 font-mono-num text-[11px] font-bold text-white/90">
+                            {idx + 1} / {highlightedPhotos.length}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {highlightedPhotos.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={goPrevSlide}
+                      aria-label="Slide sebelumnya"
+                      className="absolute left-3 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full bg-[#0b1f3f]/65 text-white backdrop-blur-xs hover:bg-[#0b1f3f]/85 active:scale-95 transition-all cursor-pointer"
+                    >
+                      <ChevronLeft className="h-5 w-5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={goNextSlide}
+                      aria-label="Slide berikutnya"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full bg-[#0b1f3f]/65 text-white backdrop-blur-xs hover:bg-[#0b1f3f]/85 active:scale-95 transition-all cursor-pointer"
+                    >
+                      <ChevronRight className="h-5 w-5" />
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {highlightedPhotos.length > 1 && (
+                <div className="flex items-center justify-center gap-1.5" role="tablist" aria-label="Navigasi slide galeri">
+                  {highlightedPhotos.map((photo, idx) => (
+                    <button
+                      key={`dot-${photo.id}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={idx === safeSlideIndex}
+                      aria-label={`Tampilkan slide ${idx + 1}: ${photo.title}`}
+                      onClick={() => setActiveSlide(idx)}
+                      className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
+                        idx === safeSlideIndex
+                          ? 'w-7 bg-[#1d5fd1]'
+                          : 'w-2 bg-blue-200 hover:bg-blue-300'
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : galleryPhotos.length > 0 ? (
+            <div className="rounded-[24px] bg-white p-5 border border-blue-100 shadow-xs flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="flex -space-x-3 shrink-0">
+                  {galleryPhotos.slice(0, 3).map((photo) => (
+                    <img
+                      key={photo.id}
+                      src={photo.mediaUrl}
+                      alt={photo.title}
+                      referrerPolicy="no-referrer"
+                      className="h-12 w-12 rounded-2xl object-cover ring-2 ring-white bg-[#e6f0ff]"
+                    />
+                  ))}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-extrabold text-[#0f2444]">
+                    Pilih foto galeri untuk highlight slide
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Tersedia {galleryPhotos.length} foto di galeri yang dapat ditampilkan di beranda.
+                  </p>
+                </div>
+              </div>
+              {canEditStories && (
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(true)}
+                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#1d5fd1] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#174eb0] cursor-pointer"
+                >
+                  <Star className="h-3.5 w-3.5" />
+                  Pilih dari Galeri
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-[24px] bg-white p-5 border border-blue-100 shadow-xs flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-3.5">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#e4efff] text-[#1d5fd1]">
+                  <ImageIcon className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-extrabold text-[#0f2444]">
+                    Belum ada foto highlight galeri
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Unggah foto keluarga di Cerita & Galeri lalu pilih sebagai highlight untuk tampil dengan motion slide.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('stories')}
+                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#dce9ff] px-4 py-2.5 text-xs font-bold text-[#143466] hover:bg-[#c8dfff] cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                Unggah Foto
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* Aktivitas Terbaru Feed matching "Aktifitas Harian" */}
       <section className="px-4 sm:px-6 space-y-3.5">
         <div className="flex items-center justify-between">
@@ -515,6 +784,99 @@ export function DashboardHome({
           </div>
         )}
       </section>
+
+      {/* Quick Gallery Highlight Picker Modal */}
+      {pickerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a1933]/55 p-4 backdrop-blur-xs"
+          onClick={() => setPickerOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-blue-100 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-[#0f2444]">Pilih Foto Highlight</h3>
+                <p className="text-xs text-slate-500">
+                  Ketuk foto dari galeri untuk ditampilkan di slide highlight beranda.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPickerOpen(false)}
+                aria-label="Tutup pemilih foto highlight"
+                className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-600 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              {galleryPhotos.map((photo) => {
+                const selected = photo.isHighlighted;
+                const busy = togglingPhotoId === photo.id;
+                return (
+                  <button
+                    key={photo.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleToggleHighlightPhoto(photo)}
+                    className={`group relative overflow-hidden rounded-2xl border-2 text-left transition-all cursor-pointer disabled:opacity-60 ${
+                      selected
+                        ? 'border-[#1d5fd1] ring-2 ring-blue-200'
+                        : 'border-blue-100 hover:border-blue-300'
+                    }`}
+                  >
+                    <div className="relative aspect-[16/10] w-full bg-[#e6f0ff]">
+                      <img
+                        src={photo.mediaUrl}
+                        alt={photo.title}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                      <span
+                        className={`absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full shadow-sm transition-colors ${
+                          selected ? 'bg-[#1d5fd1] text-white' : 'bg-white/90 text-slate-400'
+                        }`}
+                      >
+                        {selected ? <Check className="h-4 w-4" /> : <Star className="h-3.5 w-3.5" />}
+                      </span>
+                    </div>
+                    <div className="p-2.5 bg-white">
+                      <p className="truncate text-xs font-bold text-[#0f2444]">{photo.title}</p>
+                      <p className="truncate text-[11px] text-slate-500">
+                        {selected ? 'Tampil di slide' : 'Ketuk untuk pilih'}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-blue-100 pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setPickerOpen(false);
+                  onNavigate('stories');
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1d5fd1] hover:underline cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Unggah Foto Baru
+              </button>
+              <button
+                type="button"
+                onClick={() => setPickerOpen(false)}
+                className="rounded-xl bg-[#1d5fd1] px-5 py-2 text-xs font-bold text-white hover:bg-[#174eb0] cursor-pointer"
+              >
+                Selesai
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

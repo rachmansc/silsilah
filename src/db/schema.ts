@@ -138,6 +138,7 @@ export const familyStories = pgTable(
     mediaCaption: text('media_caption').default('').notNull(),
     mediaType: text('media_type').default('story').notNull(), // story | photo | document
     privacyLevel: text('privacy_level').default('family').notNull(),
+    isHighlighted: boolean('is_highlighted').default(false).notNull(),
     createdBy: integer('created_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
