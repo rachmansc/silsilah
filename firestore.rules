@@ -216,7 +216,7 @@ service cloud.firestore {
 
     function isValidFamilyTreeDoc(data, uid) {
       return data.keys().hasAll(['id', 'ownerUid', 'name', 'description', 'visibility', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerUid', 'name', 'description', 'visibility', 'shareToken', 'shareExpiresAt', 'archivedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'name', 'description', 'visibility', 'shareToken', 'shareExpiresAt', 'bannerConfig', 'archivedAt', 'createdAt', 'updatedAt'])
         && isNum(data.id) && data.id > 0
         && data.ownerUid == uid
         && isValidId(data.ownerUid)
@@ -225,6 +225,7 @@ service cloud.firestore {
         && data.visibility in ['private', 'members', 'public_limited']
         && isOptStr(data, 'shareToken', 128)
         && isOptStr(data, 'shareExpiresAt', 64)
+        && isOptStr(data, 'bannerConfig', 1500)
         && isOptStr(data, 'archivedAt', 64)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -795,19 +796,19 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && parentUserExists(uid)
           && (
-            // Tier 1 (Owner): Can update settings and archive the tree
+            // Tier 1 (Owner): Can update settings, hero banner, and archive the tree
             (
               isVerifiedOwner(uid)
               && existing().ownerUid == request.auth.uid
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'name', 'description', 'visibility', 'shareToken', 'shareExpiresAt', 'archivedAt', 'updatedAt'
+                'name', 'description', 'visibility', 'shareToken', 'shareExpiresAt', 'bannerConfig', 'archivedAt', 'updatedAt'
               ])
             ) ||
-            // Tier 2 (Tree Admin): Can update tree settings & privacy, but cannot archive the tree
+            // Tier 2 (Tree Admin): Can update tree settings, hero banner & privacy, but cannot archive the tree
             (
               hasTreeAdminAccess(uid, existing().id)
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'name', 'description', 'visibility', 'shareToken', 'shareExpiresAt', 'updatedAt'
+                'name', 'description', 'visibility', 'shareToken', 'shareExpiresAt', 'bannerConfig', 'updatedAt'
               ])
             )
           );

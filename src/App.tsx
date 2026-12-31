@@ -9,6 +9,7 @@ import {
   Home,
   Link2,
   LogOut,
+  Megaphone,
   Pencil,
   Plus,
   Search,
@@ -50,6 +51,9 @@ import { ArisanModule } from './components/ArisanModule.tsx';
 import { AccessAndExportView } from './components/AccessAndExportView.tsx';
 import { AccessRequestView } from './components/AccessRequestView.tsx';
 import { SectionEmptyState } from './components/SectionEmptyState.tsx';
+import { BannerSettingsForm } from './components/BannerSettingsForm.tsx';
+import { PWAInstallButton } from './components/PWAInstallButton.tsx';
+import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'motion/react';
 import { getInitials } from './utils/kinship.ts';
 import {
@@ -139,6 +143,7 @@ export default function App() {
   const [seedingDemo, setSeedingDemo] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [bannerSettingsOpen, setBannerSettingsOpen] = useState(false);
   const [accountNameDraft, setAccountNameDraft] = useState('');
   const [savingAccount, setSavingAccount] = useState(false);
 
@@ -446,6 +451,9 @@ export default function App() {
         {/* Elastic Top Loading Bar */}
         <TopLoadingBar active={loadingApp || loadingTreeDetail} />
 
+        {/* Mobile PWA Offline Status Indicator */}
+        <OfflineIndicator />
+
         {/* Desktop Left Sidebar with Glassmorphism & Liquid Morphing Nav */}
         <aside className="no-print relative z-20 hidden lg:flex lg:w-68 lg:shrink-0 lg:flex-col lg:justify-between border-r border-blue-100/90 bg-white/82 backdrop-blur-xl px-4 py-5 sticky top-0 h-screen">
           <div className="space-y-5 overflow-y-auto no-scrollbar">
@@ -588,6 +596,7 @@ export default function App() {
                 <p className="truncate text-[11px] text-slate-500">{userProfile.email}</p>
               </div>
             </button>
+            <PWAInstallButton variant="sidebar" />
             <button
               type="button"
               onClick={() => logOut()}
@@ -702,10 +711,12 @@ export default function App() {
                 await refreshActiveTree();
               }}
               onOpenCreateTree={() => setCreateTreeOpen(true)}
+              onOpenBannerSettings={() => setBannerSettingsOpen(true)}
               onEditTree={openEditTree}
               onDeleteTree={(tree) => setDeletingTree(tree)}
               onSeedDemo={handleSeedDemo}
               seedingDemo={seedingDemo}
+              pwaInstallSlot={<PWAInstallButton variant="hero" />}
             />
           )}
 
@@ -1331,15 +1342,64 @@ export default function App() {
         )}
       </SpringDrawer>
 
-      {/* Account Settings Spring Modal */}
+      {/* Banner Configuration Spring Modal */}
+      <SpringModal
+        open={Boolean(bannerSettingsOpen && activeTree)}
+        onClose={() => setBannerSettingsOpen(false)}
+        maxWidthClass="max-w-lg"
+      >
+        {activeTree && (
+          <div className="max-h-[88vh] overflow-y-auto p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-blue-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#dce9ff] text-[#1d5fd1]">
+                  <Megaphone className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-extrabold text-[#0f2444]">
+                    Atur Banner Beranda
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Pengumuman, Hari Raya, Ucapan & Acara untuk {activeTree.name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBannerSettingsOpen(false)}
+                aria-label="Tutup pengaturan banner"
+                className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-600 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <BannerSettingsForm
+              compact
+              treeName={activeTree.name}
+              initialConfig={activeTree.bannerConfig}
+              canEdit={activeTree.role === 'owner' || activeTree.role === 'admin'}
+              onSave={async (bannerConfig) => {
+                await api.updateTree(activeTree.id, { bannerConfig });
+                await refreshActiveTree();
+              }}
+              onCancel={() => setBannerSettingsOpen(false)}
+            />
+          </div>
+        )}
+      </SpringModal>
+
+      {/* Account & App Settings Spring Modal */}
       <SpringModal
         open={Boolean(accountOpen && userProfile)}
         onClose={() => setAccountOpen(false)}
       >
         {userProfile && (
-          <form onSubmit={handleSaveAccount} className="p-6 space-y-4">
+          <div className="max-h-[88vh] overflow-y-auto p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-blue-100 pb-3">
-              <h2 className="text-base font-extrabold text-[#0f2444]">Pengaturan Akun</h2>
+              <h2 className="text-base font-extrabold text-[#0f2444]">
+                Pengaturan Akun & Aplikasi
+              </h2>
               <button
                 type="button"
                 onClick={() => setAccountOpen(false)}
@@ -1359,19 +1419,57 @@ export default function App() {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Nama Tampilan Akun
-              </label>
-              <input
-                required
-                value={accountNameDraft}
-                onChange={(e) => setAccountNameDraft(e.target.value)}
-                className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm"
-              />
-            </div>
+            <form onSubmit={handleSaveAccount} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Nama Tampilan Akun
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    required
+                    value={accountNameDraft}
+                    onChange={(e) => setAccountNameDraft(e.target.value)}
+                    className="h-10 flex-1 rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm"
+                  />
+                  <MagneticButton
+                    type="submit"
+                    strength={4}
+                    disabled={savingAccount}
+                    className="h-10 rounded-xl bg-[#1d5fd1] px-4 text-xs font-bold text-white cursor-pointer disabled:opacity-60 shrink-0"
+                  >
+                    {savingAccount ? 'Menyimpan...' : 'Simpan'}
+                  </MagneticButton>
+                </div>
+              </div>
+            </form>
 
-            <div className="flex items-center justify-between pt-2">
+            {/* Quick Banner Settings Entry (for Owner/Admin) */}
+            {activeTree && (activeTree.role === 'owner' || activeTree.role === 'admin') && (
+              <div className="rounded-2xl bg-[#f4f8ff] border border-blue-100 p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-[#0f2444]">Banner Beranda Keluarga</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Atur pengumuman, hari raya, ucapan, atau jadwal acara di beranda.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountOpen(false);
+                    setBannerSettingsOpen(true);
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#1d5fd1] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#164bb0] cursor-pointer"
+                >
+                  <Megaphone className="h-3.5 w-3.5" />
+                  Atur Banner
+                </button>
+              </div>
+            )}
+
+            {/* Mobile PWA Installation Section */}
+            <PWAInstallButton variant="settings" showGuideFallback />
+
+            <div className="flex items-center justify-between border-t border-blue-50 pt-3">
               <button
                 type="button"
                 onClick={() => {
@@ -1383,16 +1481,15 @@ export default function App() {
                 <LogOut className="h-4 w-4" />
                 Keluar Akun
               </button>
-              <MagneticButton
-                type="submit"
-                strength={4}
-                disabled={savingAccount}
-                className="rounded-xl bg-[#1d5fd1] px-5 py-2.5 text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+              <button
+                type="button"
+                onClick={() => setAccountOpen(false)}
+                className="rounded-xl bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-700 cursor-pointer"
               >
-                {savingAccount ? 'Menyimpan...' : 'Simpan Nama'}
-              </MagneticButton>
+                Tutup
+              </button>
             </div>
-          </form>
+          </div>
         )}
       </SpringModal>
       </div>

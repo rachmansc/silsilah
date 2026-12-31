@@ -9,6 +9,7 @@ import {
   Download,
   History,
   Link as LinkIcon,
+  Megaphone,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -25,6 +26,7 @@ import type {
   FamilyMember,
   FamilyRelationship,
   FamilyTreeSummary,
+  TreeBannerConfig,
   TreeCollaborator,
   TreeRole,
   TreeVisibility,
@@ -43,6 +45,7 @@ import {
   SPRING_SNAPPY,
   ScrambleText,
 } from './motion/MotionPrimitives.tsx';
+import { BannerSettingsForm } from './BannerSettingsForm.tsx';
 
 interface AccessAndExportViewProps {
   mode: 'access' | 'data' | 'audit';
@@ -60,6 +63,7 @@ interface AccessAndExportViewProps {
     regenerateShareToken?: boolean;
     revokeShareToken?: boolean;
     shareExpiryDays?: number | null;
+    bannerConfig?: TreeBannerConfig | null;
   }) => Promise<void>;
   onArchiveTree: () => Promise<void>;
   onInviteCollaborator: (
@@ -1561,7 +1565,33 @@ export function AccessAndExportView({
       {/* TAB 4: PRIVASI & TAUTAN POHON */}
       {accessTab === 'privacy' && (
         <div className="grid gap-6 lg:grid-cols-12">
-          <div className="lg:col-span-7">
+          <div className="lg:col-span-7 space-y-6">
+            {/* Banner Beranda Keluarga Settings Card */}
+            <div className="rounded-3xl bg-white p-6 border border-blue-100 space-y-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#dce9ff] text-[#1d5fd1]">
+                  <Megaphone className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-extrabold text-[#0f2444]">
+                    Banner Beranda Keluarga
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Tampilkan pengumuman, ucapan hari raya, ulang tahun, atau info acara di beranda.
+                  </p>
+                </div>
+              </div>
+
+              <BannerSettingsForm
+                treeName={tree.name}
+                initialConfig={tree.bannerConfig}
+                canEdit={canAdmin}
+                onSave={async (bannerConfig) => {
+                  await onUpdateTree({ bannerConfig });
+                }}
+              />
+            </div>
+
             <form
               onSubmit={handleSaveTreeSettings}
               className="rounded-3xl bg-white p-6 border border-blue-100 space-y-4"

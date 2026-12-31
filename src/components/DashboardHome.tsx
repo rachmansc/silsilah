@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Bell,
   BookHeart,
+  CalendarHeart,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -13,9 +14,13 @@ import {
   Image as ImageIcon,
   Link2,
   Lock,
+  Megaphone,
+  MoonStar,
+  PartyPopper,
   Pencil,
   Plus,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Trash2,
@@ -23,6 +28,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import type { ReactNode } from 'react';
 import type {
   ArisanGroupSummary,
   AuditLogEntry,
@@ -33,10 +39,14 @@ import type {
 import { AnimatePresence, motion } from 'motion/react';
 import { formatRupiah, getInitials } from '../utils/kinship.ts';
 import {
+  BANNER_THEMES,
+  getCategoryLabel,
+  getDefaultBannerConfig,
+} from '../utils/bannerPresets.ts';
+import {
   AmbientGridBackdrop,
   MagneticButton,
   RadarPulseBeacon,
-  SPRING_FLUID,
   SPRING_SNAPPY,
   ScrambleText,
   SpotlightCard,
@@ -73,10 +83,12 @@ interface DashboardHomeProps {
   onSelectArisan: (groupId: number) => void;
   onToggleStoryHighlight: (storyId: number, isHighlighted: boolean) => Promise<void>;
   onOpenCreateTree: () => void;
+  onOpenBannerSettings: () => void;
   onEditTree: (tree: FamilyTreeSummary) => void;
   onDeleteTree: (tree: FamilyTreeSummary) => void;
   onSeedDemo: () => Promise<void>;
   seedingDemo: boolean;
+  pwaInstallSlot?: ReactNode;
 }
 
 function formatRelativeTime(iso: string): string {
@@ -107,10 +119,12 @@ export function DashboardHome({
   onSelectArisan,
   onToggleStoryHighlight,
   onOpenCreateTree,
+  onOpenBannerSettings,
   onEditTree,
   onDeleteTree,
   onSeedDemo,
   seedingDemo,
+  pwaInstallSlot,
 }: DashboardHomeProps) {
   const galleryPhotos = stories.filter((s) => Boolean(s.mediaUrl));
   const highlightedPhotos = galleryPhotos.filter((s) => s.isHighlighted);
@@ -188,9 +202,25 @@ export function DashboardHome({
   const completenessPct =
     totalMembers > 0 ? Math.min(100, Math.round((completeMembers / totalMembers) * 100)) : 0;
 
-  const radius = 34;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference - (completenessPct / 100) * circumference;
+  const canManageBanner = Boolean(
+    activeTree && (activeTree.role === 'owner' || activeTree.role === 'admin'),
+  );
+  const activeBanner = activeTree?.bannerConfig ?? getDefaultBannerConfig(activeTree?.name);
+  const bannerTheme = BANNER_THEMES[activeBanner.theme] ?? BANNER_THEMES.navy;
+  const BannerCategoryIcon =
+    activeBanner.category === 'hari_raya'
+      ? MoonStar
+      : activeBanner.category === 'ucapan'
+        ? PartyPopper
+        : activeBanner.category === 'acara'
+          ? CalendarHeart
+          : activeBanner.category === 'lainnya'
+            ? Sparkles
+            : Megaphone;
+  const bannerCtaSection = activeBanner.ctaSection ?? 'tree';
+  const bannerCtaLabel = activeTree
+    ? activeBanner.ctaLabel?.trim() || 'Buka Pohon'
+    : 'Buat Pohon';
 
   const menuTiles: Array<{
     id: AppSection;
@@ -254,7 +284,9 @@ export function DashboardHome({
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
+              {pwaInstallSlot}
+
               {/* Functional ON / OFF Spring Physics Switch (Living Member Privacy Masking) */}
               <SpringSwitch
                 checked={privacyMaskLiving}
@@ -304,100 +336,99 @@ export function DashboardHome({
           </div>
         </div>
 
-        {/* Overlapping Deep-Navy 3D Tilt Donut Progress Banner with HUD Scanline & Magnetic CTA */}
+        {/* Overlapping Configurable Family Banner (Pengumuman / Hari Raya / Ucapan / Acara / Lainnya) */}
         <div className="relative -mt-14 px-4 sm:px-6">
           <Tilt3DCard
             maxTilt={4.5}
             enableScanline
-            glowColor="rgba(124, 192, 255, 0.24)"
-            className="rounded-[26px] bg-gradient-to-br from-[#0b1f3f] via-[#102c58] to-[#173f78] p-5 pb-7 text-white shadow-xl shadow-blue-950/25 border border-white/10"
+            glowColor={bannerTheme.glowColor}
+            className={`relative overflow-visible rounded-[26px] bg-gradient-to-br ${bannerTheme.cardGradient} p-5 pb-7 text-white shadow-xl shadow-blue-950/25 border border-white/15`}
           >
-            <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-              {/* Circular Animated Spring SVG Progress Donut */}
-              <div className="flex items-center gap-5">
-                <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
-                  <svg className="h-24 w-24 -rotate-90" viewBox="0 0 88 88">
-                    <circle
-                      cx="44"
-                      cy="44"
-                      r={radius}
-                      fill="none"
-                      stroke="rgba(226, 232, 240, 0.25)"
-                      strokeWidth="10"
-                    />
-                    <motion.circle
-                      cx="44"
-                      cy="44"
-                      r={radius}
-                      fill="none"
-                      stroke="#22c55e"
-                      strokeWidth="10"
-                      strokeLinecap="round"
-                      strokeDasharray={circumference}
-                      initial={{ strokeDashoffset: circumference }}
-                      animate={{ strokeDashoffset: dashOffset }}
-                      transition={SPRING_FLUID}
-                    />
-                  </svg>
-                  <span className="absolute font-mono-num text-xl font-extrabold text-white">
-                    <ScrambleText
-                      text={`${completenessPct}%`}
-                      durationMs={460}
-                      charset="digits"
-                    />
-                  </span>
-                </div>
-
-                <div className="min-w-0 flex-1 space-y-2">
-                  <p className="text-sm font-medium text-blue-100">
-                    {activeTree ? 'Kelengkapan Silsilah Keluarga' : 'Mulai Pohon Keluarga Pertama'}
-                  </p>
-                  <div className="text-lg font-extrabold tracking-tight sm:text-xl">
-                    {activeTree ? (
-                      <>
-                        <span className="text-emerald-400 font-mono-num">
-                          <ScrambleText
-                            text={String(completeMembers)}
-                            durationMs={380}
-                            charset="digits"
-                          />
-                        </span>{' '}
-                        <span className="text-white">dari</span>{' '}
-                        <span className="font-mono-num">
-                          <ScrambleText
-                            text={String(totalMembers)}
-                            durationMs={380}
-                            charset="digits"
-                          />
-                        </span>{' '}
-                        <span className="text-blue-200/85 font-semibold">Profil Lengkap</span>
-                      </>
-                    ) : (
-                      <span className="text-white">Belum ada pohon keluarga</span>
-                    )}
-                  </div>
-                  {/* Elastic Spring Horizontal Progress Bar */}
-                  <SpringProgressBar
-                    value={Math.max(completenessPct, activeTree ? 8 : 0)}
-                    trackClassName="h-2 w-full max-w-xs overflow-hidden rounded-full bg-white/15"
-                    fillClassName="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-300"
-                  />
-                </div>
-              </div>
+            {/* Subtle decorative glow accents inside banner */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 overflow-hidden rounded-[26px]"
+            >
+              <div className="absolute -right-10 -top-12 h-40 w-40 rounded-full bg-white/10 blur-2xl" />
+              <div className="absolute -left-10 -bottom-14 h-36 w-36 rounded-full bg-white/5 blur-2xl" />
             </div>
 
-            {/* Notched Bottom-Right Sky-Blue Magnetic CTA Pill */}
-            <div className="mt-4 flex justify-end sm:mt-0 sm:absolute sm:-bottom-4 sm:right-5">
+            <div className="relative z-10 flex flex-col gap-3.5">
+              {/* Top Row: Category Badge + Date Label + Quick Settings Button */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold tracking-wide ${bannerTheme.badgeBg}`}
+                  >
+                    <BannerCategoryIcon className="h-3.5 w-3.5" />
+                    {getCategoryLabel(activeBanner.category)}
+                  </span>
+                  {activeBanner.dateLabel && (
+                    <span className={`text-xs font-semibold ${bannerTheme.accentText}`}>
+                      · {activeBanner.dateLabel}
+                    </span>
+                  )}
+                </div>
+
+                {canManageBanner && (
+                  <button
+                    type="button"
+                    onClick={onOpenBannerSettings}
+                    aria-label="Atur banner keluarga"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-white/12 px-3 py-1.5 text-[11px] font-bold text-white backdrop-blur-sm border border-white/15 hover:bg-white/22 transition-colors cursor-pointer"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <span>Atur Banner</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Banner Headline & Message */}
+              <div className="flex items-start gap-4">
+                <div className="hidden sm:flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white/12 border border-white/15 shadow-inner">
+                  <BannerCategoryIcon className="h-7 w-7 text-white" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1.5 sm:pr-40">
+                  <h2 className="text-lg font-extrabold tracking-tight text-white sm:text-xl leading-snug">
+                    {activeBanner.title}
+                  </h2>
+                  {activeBanner.message && (
+                    <p className="text-xs sm:text-sm text-white/88 leading-relaxed">
+                      {activeBanner.message}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Compact Tree Completeness Footnote */}
+              {activeTree && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[11px] text-white/75 font-mono-num">
+                  <span>
+                    Profil lengkap:{' '}
+                    <strong className="text-white">
+                      {completeMembers}/{totalMembers} ({completenessPct}%)
+                    </strong>
+                  </span>
+                  <span className="hidden sm:inline">·</span>
+                  <span>{activeTree.generationCount} Generasi</span>
+                </div>
+              )}
+            </div>
+
+            {/* Notched Bottom-Right Magnetic CTA Pill */}
+            <div className="relative z-10 mt-4 flex justify-end sm:mt-0 sm:absolute sm:-bottom-4 sm:right-5">
               <div className="rounded-full bg-[#f3f7fd] p-1.5 shadow-sm">
                 <MagneticButton
                   type="button"
                   strength={6}
                   glowColor="rgba(255,255,255,0.35)"
-                  onClick={() => (activeTree ? onNavigate('tree') : onOpenCreateTree())}
-                  className="inline-flex items-center gap-3 rounded-full bg-gradient-to-r from-[#4b95f6] to-[#2367d1] pl-5 pr-2 py-2 text-sm font-bold text-white shadow-md shadow-blue-600/30 hover:brightness-105 transition-all cursor-pointer"
+                  onClick={() => (activeTree ? onNavigate(bannerCtaSection) : onOpenCreateTree())}
+                  className={`inline-flex items-center gap-3 rounded-full bg-gradient-to-r ${bannerTheme.ctaGradient} pl-5 pr-2 py-2 text-sm font-bold text-white shadow-md shadow-blue-950/25 hover:brightness-105 transition-all cursor-pointer`}
                 >
-                  <span>{activeTree ? 'Buka Pohon' : 'Buat Pohon'}</span>
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0b1f3f] text-white">
+                  <span>{bannerCtaLabel}</span>
+                  <span
+                    className={`flex h-7 w-7 items-center justify-center rounded-full ${bannerTheme.ctaArrowBg} text-white`}
+                  >
                     <ArrowRight className="h-4 w-4" />
                   </span>
                 </MagneticButton>

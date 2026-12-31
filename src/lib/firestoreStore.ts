@@ -36,6 +36,7 @@ import type {
   PrivacyLevel,
   RelationshipSubtype,
   RelationshipType,
+  TreeBannerConfig,
   TreeCollaborator,
   TreeDetailPayload,
   TreeRole,
@@ -764,9 +765,91 @@ interface RawTreeDoc {
   visibility: TreeVisibility;
   shareToken: string | null;
   shareExpiresAt: string | null;
+  bannerConfig: TreeBannerConfig | null;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+const VALID_BANNER_CATEGORIES = new Set<TreeBannerConfig['category']>([
+  'pengumuman',
+  'hari_raya',
+  'ucapan',
+  'acara',
+  'lainnya',
+]);
+const VALID_BANNER_THEMES = new Set<TreeBannerConfig['theme']>([
+  'navy',
+  'emerald',
+  'amber',
+  'rose',
+  'indigo',
+]);
+const VALID_BANNER_SECTIONS = new Set<NonNullable<TreeBannerConfig['ctaSection']>>([
+  'tree',
+  'members',
+  'arisan',
+  'stories',
+  'access',
+]);
+
+function parseBannerConfig(raw: unknown): TreeBannerConfig | null {
+  if (!raw) return null;
+  let obj: Record<string, unknown> | null = null;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        obj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+  } else if (typeof raw === 'object' && !Array.isArray(raw)) {
+    obj = raw as Record<string, unknown>;
+  }
+  if (!obj) return null;
+  const title = clamp(obj.title, 120);
+  const message = clamp(obj.message, 400);
+  if (!title && !message) return null;
+  const categoryRaw = String(obj.category ?? 'pengumuman') as TreeBannerConfig['category'];
+  const themeRaw = String(obj.theme ?? 'navy') as TreeBannerConfig['theme'];
+  const ctaSectionRaw = String(obj.ctaSection ?? 'tree') as NonNullable<
+    TreeBannerConfig['ctaSection']
+  >;
+  return {
+    category: VALID_BANNER_CATEGORIES.has(categoryRaw) ? categoryRaw : 'pengumuman',
+    title: title || 'Pengumuman Keluarga',
+    message,
+    dateLabel: clamp(obj.dateLabel, 80) || undefined,
+    theme: VALID_BANNER_THEMES.has(themeRaw) ? themeRaw : 'navy',
+    ctaLabel: clamp(obj.ctaLabel, 40) || undefined,
+    ctaSection: VALID_BANNER_SECTIONS.has(ctaSectionRaw) ? ctaSectionRaw : 'tree',
+  };
+}
+
+function serializeBannerConfig(config: TreeBannerConfig | null): string | null {
+  if (!config) return null;
+  const title = clamp(config.title, 120);
+  const message = clamp(config.message, 400);
+  if (!title && !message) return null;
+  const sanitized: TreeBannerConfig = {
+    category: VALID_BANNER_CATEGORIES.has(config.category) ? config.category : 'pengumuman',
+    title: title || 'Pengumuman Keluarga',
+    message,
+    theme: VALID_BANNER_THEMES.has(config.theme) ? config.theme : 'navy',
+  };
+  const dateLabel = clamp(config.dateLabel, 80);
+  if (dateLabel) sanitized.dateLabel = dateLabel;
+  const ctaLabel = clamp(config.ctaLabel, 40);
+  if (ctaLabel) sanitized.ctaLabel = ctaLabel;
+  if (config.ctaSection && VALID_BANNER_SECTIONS.has(config.ctaSection)) {
+    sanitized.ctaSection = config.ctaSection;
+  }
+  const encoded = JSON.stringify(sanitized);
+  return encoded.length <= 1500 ? encoded : encoded.slice(0, 1500);
 }
 
 interface RawArisanGroupDoc {
@@ -797,6 +880,7 @@ function mapTreeDoc(d: Record<string, unknown>): RawTreeDoc {
     visibility: (d.visibility as TreeVisibility) || 'private',
     shareToken: toNullableStr(d.shareToken),
     shareExpiresAt: toNullableStr(d.shareExpiresAt),
+    bannerConfig: parseBannerConfig(d.bannerConfig),
     archivedAt: toNullableStr(d.archivedAt),
     createdAt: toIso(d.createdAt),
     updatedAt: toIso(d.updatedAt),
@@ -1802,6 +1886,7 @@ export const firestoreStore = {
       regenerateShareToken?: boolean;
       revokeShareToken?: boolean;
       shareExpiryDays?: number | null;
+      bannerConfig?: TreeBannerConfig | null;
     },
   ) {
     const { currentUid, profile, targetOwnerUid, role } = await resolveTreeContext(treeId);
@@ -1863,15 +1948,22 @@ export const firestoreStore = {
       }
     }
 
+    const nextBannerConfig =
+      payload.bannerConfig !== undefined ? payload.bannerConfig : existing.bannerConfig;
+    const updateBody: Record<string, unknown> = {
+      name: nextName,
+      description: nextDesc,
+      visibility: nextVis,
+      shareToken: nextShareToken,
+      shareExpiresAt: nextShareExpires,
+      updatedAt: serverTimestamp(),
+    };
+    if (payload.bannerConfig !== undefined) {
+      updateBody.bannerConfig = serializeBannerConfig(payload.bannerConfig);
+    }
+
     try {
-      await updateDoc(treeRef, {
-        name: nextName,
-        description: nextDesc,
-        visibility: nextVis,
-        shareToken: nextShareToken,
-        shareExpiresAt: nextShareExpires,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(treeRef, updateBody);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
@@ -1882,7 +1974,10 @@ export const firestoreStore = {
       action: 'UPDATE_TREE',
       entityType: 'family_tree',
       entityId: String(treeId),
-      summary: `Memperbarui pengaturan pohon "${nextName}"`,
+      summary:
+        payload.bannerConfig !== undefined
+          ? `Memperbarui banner beranda pohon "${nextName}"`
+          : `Memperbarui pengaturan pohon "${nextName}"`,
     });
 
     const [allMembers, allRelationships] = await Promise.all([
@@ -1904,6 +1999,7 @@ export const firestoreStore = {
       visibility: nextVis,
       shareToken: nextShareToken || null,
       shareExpiresAt: nextShareExpires || null,
+      bannerConfig: nextBannerConfig,
       updatedAt: new Date().toISOString(),
     };
     return { tree: buildTreeSummary(updatedRaw, allMembers, allRelationships, role) };

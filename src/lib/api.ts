@@ -54,6 +54,7 @@ export const api = {
       regenerateShareToken?: boolean;
       revokeShareToken?: boolean;
       shareExpiryDays?: number | null;
+      bannerConfig?: import('../types/domain.ts').TreeBannerConfig | null;
     },
   ) => firestoreStore.updateTree(treeId, payload),
 

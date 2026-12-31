@@ -24,6 +24,20 @@ export interface UserProfile {
   avatarUrl: string | null;
 }
 
+export type BannerCategory = 'pengumuman' | 'hari_raya' | 'ucapan' | 'acara' | 'lainnya';
+export type BannerTheme = 'navy' | 'emerald' | 'amber' | 'rose' | 'indigo';
+export type BannerCtaSection = 'tree' | 'members' | 'arisan' | 'stories' | 'access';
+
+export interface TreeBannerConfig {
+  category: BannerCategory;
+  title: string;
+  message: string;
+  dateLabel?: string;
+  theme: BannerTheme;
+  ctaLabel?: string;
+  ctaSection?: BannerCtaSection;
+}
+
 export interface FamilyTreeSummary {
   id: number;
   ownerId: number;
@@ -33,6 +47,7 @@ export interface FamilyTreeSummary {
   visibility: TreeVisibility;
   shareToken: string | null;
   shareExpiresAt: string | null;
+  bannerConfig?: TreeBannerConfig | null;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
