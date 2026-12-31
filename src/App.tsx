@@ -46,6 +46,7 @@ import { RelationshipsManager } from './components/RelationshipsManager.tsx';
 import { StoriesGallery } from './components/StoriesGallery.tsx';
 import { ArisanModule } from './components/ArisanModule.tsx';
 import { AccessAndExportView } from './components/AccessAndExportView.tsx';
+import { AccessRequestView } from './components/AccessRequestView.tsx';
 import { SectionEmptyState } from './components/SectionEmptyState.tsx';
 import { getInitials } from './utils/kinship.ts';
 
@@ -65,6 +66,27 @@ export default function App() {
   const [publicToken, setPublicToken] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('share');
+  });
+
+  const [joinRequestParams, setJoinRequestParams] = useState<{
+    familyTreeId: number;
+    targetOwnerUid: string;
+    treeName: string;
+  } | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const treeRaw = params.get('joinTree');
+    const owner = params.get('owner');
+    if (treeRaw && owner) {
+      const id = Number(treeRaw);
+      if (Number.isFinite(id) && id > 0) {
+        return {
+          familyTreeId: id,
+          targetOwnerUid: owner,
+          treeName: params.get('name') || 'Pohon Keluarga',
+        };
+      }
+    }
+    return null;
   });
 
   const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
@@ -279,7 +301,25 @@ export default function App() {
     );
   }
 
+  if (joinRequestParams && userProfile) {
+    return (
+      <AccessRequestView
+        user={userProfile}
+        targetOwnerUid={joinRequestParams.targetOwnerUid}
+        familyTreeId={joinRequestParams.familyTreeId}
+        treeName={joinRequestParams.treeName}
+        onBackToApp={() => {
+          window.history.replaceState({}, '', '/');
+          setJoinRequestParams(null);
+        }}
+      />
+    );
+  }
+
   const activeTree = trees.find((t) => t.id === activeTreeId) ?? null;
+  const pendingApprovalCount =
+    (treeDetail?.collaborators.filter((c) => c.status === 'pending_approval').length ?? 0) +
+    (treeDetail?.accessRequests?.filter((r) => r.status === 'pending_approval').length ?? 0);
 
   const sidebarItems: Array<{ id: AppSection; label: string; icon: typeof Home }> = [
     { id: 'dashboard', label: 'Beranda', icon: Home },
@@ -364,6 +404,15 @@ export default function App() {
                 >
                   <Icon className={`h-4 w-4 ${active ? 'text-[#7cc0ff]' : 'text-slate-400'}`} />
                   <span className="truncate">{item.label}</span>
+                  {item.id === 'access' && pendingApprovalCount > 0 && (
+                    <span
+                      className={`ml-auto text-xs font-mono-num tabular-nums font-bold ${
+                        active ? 'text-[#7cc0ff]' : 'text-amber-700'
+                      }`}
+                    >
+                      ({pendingApprovalCount})
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -640,10 +689,12 @@ export default function App() {
               ) : (
                 <AccessAndExportView
                   mode={section === 'data' ? 'data' : section === 'audit' ? 'audit' : 'access'}
+                  currentUserUid={userProfile?.uid ?? fbUser.uid}
                   tree={treeDetail.tree}
                   members={treeDetail.members}
                   relationships={treeDetail.relationships}
                   collaborators={treeDetail.collaborators}
+                  accessRequests={treeDetail.accessRequests ?? []}
                   auditLogs={treeDetail.auditLogs}
                   onUpdateTree={async (payload) => {
                     await api.updateTree(treeDetail.tree.id, payload);
@@ -655,15 +706,24 @@ export default function App() {
                     setSection('dashboard');
                     await loadBootstrap();
                   }}
-                  onInviteCollaborator={async (email, role) => {
-                    await api.inviteCollaborator(treeDetail.tree.id, email, role);
+                  onInviteCollaborator={async (email, role, options) => {
+                    await api.inviteCollaborator(treeDetail.tree.id, email, role, options);
                     await refreshActiveTree();
                   }}
                   onUpdateCollaborator={async (
                     collabId,
-                    payload: { role?: TreeRole; revoke?: boolean },
+                    payload: {
+                      role?: TreeRole;
+                      revoke?: boolean;
+                      action?: 'approve' | 'reject' | 'revoke' | 'restore';
+                      reviewNote?: string;
+                    },
                   ) => {
                     await api.updateCollaborator(treeDetail.tree.id, collabId, payload);
+                    await refreshActiveTree();
+                  }}
+                  onReviewAccessRequest={async (requestId, payload) => {
+                    await api.reviewAccessRequest(requestId, payload);
                     await refreshActiveTree();
                   }}
                   onImportCsvRows={async (rows) => {

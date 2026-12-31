@@ -97,14 +97,47 @@ export const api = {
   deleteStory: (treeId: number, storyId: number) =>
     firestoreStore.deleteStory(treeId, storyId),
 
-  inviteCollaborator: (treeId: number, email: string, role: string) =>
-    firestoreStore.inviteCollaborator(treeId, email, role),
+  inviteCollaborator: (
+    treeId: number,
+    email: string,
+    role: string,
+    options?: {
+      userName?: string;
+      requireApproval?: boolean;
+      activateImmediately?: boolean;
+      requestNote?: string;
+    },
+  ) => firestoreStore.inviteCollaborator(treeId, email, role, options),
 
   updateCollaborator: (
     treeId: number,
     collabId: number,
-    payload: { role?: string; revoke?: boolean },
+    payload: {
+      role?: string;
+      revoke?: boolean;
+      action?: 'approve' | 'reject' | 'revoke' | 'restore';
+      reviewNote?: string;
+    },
   ) => firestoreStore.updateCollaborator(treeId, collabId, payload),
+
+  submitAccessRequest: (payload: {
+    targetOwnerUid: string;
+    familyTreeId: number;
+    treeName: string;
+    requestedRole: 'admin' | 'editor' | 'viewer';
+    requestNote?: string;
+  }) => firestoreStore.submitAccessRequest(payload),
+
+  listMyAccessRequests: () => firestoreStore.listMyAccessRequests(),
+
+  reviewAccessRequest: (
+    requestId: number,
+    payload: {
+      decision: 'approved' | 'rejected';
+      approvedRole?: 'admin' | 'editor' | 'viewer';
+      reviewNote?: string;
+    },
+  ) => firestoreStore.reviewAccessRequest(requestId, payload),
 
   createArisanGroup: (payload: Record<string, unknown>) =>
     firestoreStore.createArisanGroup(payload),

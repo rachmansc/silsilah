@@ -108,7 +108,7 @@
     },
     "TreeCollaboratorDoc": {
       "title": "TreeCollaboratorDoc",
-      "description": "Collaborator invitation or role entry on a family tree.",
+      "description": "Collaborator invitation, access request, or approved role entry on a family tree.",
       "type": "object",
       "properties": {
         "id": { "type": "number" },
@@ -118,13 +118,42 @@
         "userEmail": { "type": "string", "maxLength": 200 },
         "invitedEmail": { "type": "string", "maxLength": 200 },
         "role": { "type": "string", "enum": ["owner", "admin", "editor", "viewer"] },
-        "status": { "type": "string", "enum": ["invited", "active", "revoked"] },
+        "requestedRole": { "type": "string", "enum": ["owner", "admin", "editor", "viewer"] },
+        "status": { "type": "string", "enum": ["pending_approval", "invited", "active", "rejected", "revoked"] },
         "inviteToken": { "type": "string", "maxLength": 128 },
+        "requestNote": { "type": "string", "maxLength": 300 },
+        "reviewedBy": { "type": "string", "maxLength": 120 },
+        "reviewedAt": { "type": "string", "maxLength": 64 },
+        "reviewNote": { "type": "string", "maxLength": 300 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "joinedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "ownerUid", "familyTreeId", "role", "status", "createdAt", "updatedAt"]
+    },
+    "AccessRequestDoc": {
+      "title": "AccessRequestDoc",
+      "description": "Cross-user family tree access request awaiting admin/owner approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "targetOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "familyTreeId": { "type": "number" },
+        "treeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "requesterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "requesterEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "requestedRole": { "type": "string", "enum": ["admin", "editor", "viewer"] },
+        "approvedRole": { "type": "string", "enum": ["admin", "editor", "viewer"] },
+        "requestNote": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending_approval", "approved", "rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 120 },
+        "reviewedAt": { "type": "string", "maxLength": 64 },
+        "reviewNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetOwnerUid", "familyTreeId", "treeName", "requesterUid", "requesterName", "requesterEmail", "requestedRole", "status", "createdAt", "updatedAt"]
     },
     "ArisanGroupDoc": {
       "title": "ArisanGroupDoc",
@@ -306,6 +335,10 @@
     "/users/{uid}/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLogDoc" },
       "description": "Append-only audit trail for family tree and Arisan actions."
+    },
+    "/accessRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/AccessRequestDoc" },
+      "description": "Cross-user family tree access requests submitted by authenticated Google users awaiting admin/owner approval."
     }
   }
 }

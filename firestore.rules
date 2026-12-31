@@ -22,14 +22,16 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isVerifiedOwner(uid) {
-      return isSignedIn()
-        && request.auth.uid == uid
-        && request.auth.token.email_verified == true;
+      return isVerifiedUser() && request.auth.uid == uid;
     }
 
     function parentUserExists(uid) {
@@ -56,12 +58,16 @@ service cloud.firestore {
       return !(field in data) || data[field] is bool;
     }
 
+    function isOptEnum(data, field, allowed) {
+      return !(field in data) || (data[field] is string && data[field] in allowed);
+    }
+
     function isBoundedQuery() {
       return request.query.limit != null && request.query.limit <= 500;
     }
 
     // -------------------------------------------------------------------------
-    // Standalone Blueprint Schema Validators (12 Entities)
+    // Standalone Blueprint Schema Validators (13 Entities)
     // -------------------------------------------------------------------------
     function isValidUserDoc(data, uid) {
       return data.keys().hasAll(['uid', 'name', 'email', 'createdAt', 'updatedAt'])
@@ -181,7 +187,8 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'ownerUid', 'familyTreeId', 'role', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'ownerUid', 'familyTreeId', 'userName', 'userEmail', 'invitedEmail',
-          'role', 'status', 'inviteToken', 'createdAt', 'updatedAt', 'joinedAt'
+          'role', 'requestedRole', 'status', 'inviteToken', 'requestNote',
+          'reviewedBy', 'reviewedAt', 'reviewNote', 'createdAt', 'updatedAt', 'joinedAt'
         ])
         && isNum(data.id) && data.id > 0
         && data.ownerUid == uid
@@ -191,9 +198,46 @@ service cloud.firestore {
         && isOptStr(data, 'userEmail', 200)
         && isOptStr(data, 'invitedEmail', 200)
         && data.role in ['owner', 'admin', 'editor', 'viewer']
-        && data.status in ['invited', 'active', 'revoked']
+        && isOptEnum(data, 'requestedRole', ['owner', 'admin', 'editor', 'viewer'])
+        && data.status in ['pending_approval', 'invited', 'active', 'rejected', 'revoked']
         && isOptStr(data, 'inviteToken', 128)
+        && isOptStr(data, 'requestNote', 300)
+        && isOptStr(data, 'reviewedBy', 120)
+        && isOptStr(data, 'reviewedAt', 64)
+        && isOptStr(data, 'reviewNote', 300)
         && isOptStr(data, 'joinedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccessRequestDoc(data) {
+      return data.keys().hasAll([
+          'id', 'targetOwnerUid', 'familyTreeId', 'treeName', 'requesterUid',
+          'requesterName', 'requesterEmail', 'requestedRole', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'targetOwnerUid', 'familyTreeId', 'treeName', 'requesterUid',
+          'requesterName', 'requesterEmail', 'requestedRole', 'approvedRole',
+          'requestNote', 'status', 'reviewedBy', 'reviewedAt', 'reviewNote',
+          'createdAt', 'updatedAt'
+        ])
+        && isNum(data.id) && data.id > 0
+        && isValidId(data.targetOwnerUid)
+        && isNum(data.familyTreeId) && data.familyTreeId > 0
+        && isNonEmptyStr(data.treeName, 120)
+        && isValidId(data.requesterUid)
+        && isNonEmptyStr(data.requesterName, 120)
+        && data.requesterEmail is string
+        && data.requesterEmail.size() >= 3
+        && data.requesterEmail.size() <= 200
+        && data.requestedRole in ['admin', 'editor', 'viewer']
+        && isOptEnum(data, 'approvedRole', ['admin', 'editor', 'viewer'])
+        && isOptStr(data, 'requestNote', 300)
+        && data.status in ['pending_approval', 'approved', 'rejected']
+        && isOptStr(data, 'reviewedBy', 120)
+        && isOptStr(data, 'reviewedAt', 64)
+        && isOptStr(data, 'reviewNote', 300)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -357,6 +401,51 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
+    // Cross-User Family Tree Access Requests (Admin Approval Queue)
+    // -------------------------------------------------------------------------
+    match /accessRequests/{reqId} {
+      allow get: if isValidId(reqId)
+        && isVerifiedUser()
+        && (existing().targetOwnerUid == request.auth.uid || existing().requesterUid == request.auth.uid);
+      allow list: if isVerifiedUser()
+        && isBoundedQuery()
+        && (existing().targetOwnerUid == request.auth.uid || existing().requesterUid == request.auth.uid);
+      allow create: if isValidId(reqId)
+        && isVerifiedUser()
+        && isValidAccessRequestDoc(incoming())
+        && incoming().requesterUid == request.auth.uid
+        && incoming().requesterEmail == request.auth.token.email
+        && incoming().status == 'pending_approval'
+        && !('approvedRole' in incoming())
+        && !('reviewedBy' in incoming())
+        && !('reviewedAt' in incoming())
+        && !('reviewNote' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && parentUserExists(request.auth.uid);
+      allow update: if isValidId(reqId)
+        && isVerifiedUser()
+        && isValidAccessRequestDoc(incoming())
+        && existing().targetOwnerUid == request.auth.uid
+        && existing().status == 'pending_approval'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().id == existing().id
+        && incoming().targetOwnerUid == existing().targetOwnerUid
+        && incoming().familyTreeId == existing().familyTreeId
+        && incoming().treeName == existing().treeName
+        && incoming().requesterUid == existing().requesterUid
+        && incoming().requesterName == existing().requesterName
+        && incoming().requesterEmail == existing().requesterEmail
+        && incoming().requestedRole == existing().requestedRole
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'approvedRole', 'reviewedBy', 'reviewedAt', 'reviewNote', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
     // Root User Document & Strict Subcollections
     // -------------------------------------------------------------------------
     match /users/{uid} {
@@ -491,7 +580,9 @@ service cloud.firestore {
           && incoming().familyTreeId == existing().familyTreeId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'joinedAt', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'role', 'status', 'userName', 'joinedAt', 'reviewedBy', 'reviewedAt', 'reviewNote', 'updatedAt'
+          ]);
         allow delete: if false;
       }
 

@@ -16,6 +16,7 @@ import { auth, db } from './firebase.ts';
 import { handleFirestoreError, OperationType } from './firestoreErrors.ts';
 import { localFallback } from './localFallback.ts';
 import type {
+  AccessRequest,
   ArisanCashTransaction,
   ArisanDrawMethod,
   ArisanFrequency,
@@ -26,6 +27,7 @@ import type {
   ArisanPeriod,
   ArisanRole,
   AuditLogEntry,
+  CollaboratorStatus,
   DataStatus,
   FamilyMember,
   FamilyRelationship,
@@ -302,10 +304,41 @@ function mapCollaboratorDoc(d: Record<string, unknown>): TreeCollaborator {
     userEmail: toNullableStr(d.userEmail),
     invitedEmail: toNullableStr(d.invitedEmail),
     role: (d.role as TreeRole) || 'viewer',
-    status: (d.status as TreeCollaborator['status']) || 'invited',
+    requestedRole: (toNullableStr(d.requestedRole) as TreeRole | null) ?? null,
+    status: (d.status as CollaboratorStatus) || 'invited',
     inviteToken: toNullableStr(d.inviteToken),
+    requestNote: toNullableStr(d.requestNote),
+    reviewedBy: toNullableStr(d.reviewedBy),
+    reviewedAt: toNullableStr(d.reviewedAt),
+    reviewNote: toNullableStr(d.reviewNote),
     createdAt: toIso(d.createdAt),
     joinedAt: toNullableStr(d.joinedAt),
+  };
+}
+
+function mapAccessRequestDoc(d: Record<string, unknown>): AccessRequest {
+  return {
+    id: Number(d.id),
+    targetOwnerUid: String(d.targetOwnerUid ?? ''),
+    familyTreeId: Number(d.familyTreeId),
+    treeName: String(d.treeName ?? ''),
+    requesterUid: String(d.requesterUid ?? ''),
+    requesterName: String(d.requesterName ?? ''),
+    requesterEmail: String(d.requesterEmail ?? ''),
+    requestedRole:
+      d.requestedRole === 'admin' || d.requestedRole === 'editor' ? d.requestedRole : 'viewer',
+    approvedRole:
+      d.approvedRole === 'admin' || d.approvedRole === 'editor' || d.approvedRole === 'viewer'
+        ? d.approvedRole
+        : null,
+    requestNote: String(d.requestNote ?? ''),
+    status:
+      d.status === 'approved' || d.status === 'rejected' ? d.status : 'pending_approval',
+    reviewedBy: toNullableStr(d.reviewedBy),
+    reviewedAt: toNullableStr(d.reviewedAt),
+    reviewNote: toNullableStr(d.reviewNote),
+    createdAt: toIso(d.createdAt),
+    updatedAt: toIso(d.updatedAt),
   };
 }
 
@@ -1035,14 +1068,33 @@ export const firestoreStore = {
     }
     const rawTree = mapTreeDoc(treeSnap.data() as Record<string, unknown>);
 
-    const [allMembers, allRelationships, allStories, allCollaborators, allAuditLogs] =
-      await Promise.all([
-        listSubcollection(uid, 'members', mapMemberDoc),
-        listSubcollection(uid, 'relationships', mapRelationshipDoc),
-        listSubcollection(uid, 'stories', mapStoryDoc),
-        listSubcollection(uid, 'collaborators', mapCollaboratorDoc),
-        listSubcollection(uid, 'auditLogs', mapAuditLogDoc),
-      ]);
+    const [
+      allMembers,
+      allRelationships,
+      allStories,
+      allCollaborators,
+      allAuditLogs,
+      incomingRequests,
+    ] = await Promise.all([
+      listSubcollection(uid, 'members', mapMemberDoc),
+      listSubcollection(uid, 'relationships', mapRelationshipDoc),
+      listSubcollection(uid, 'stories', mapStoryDoc),
+      listSubcollection(uid, 'collaborators', mapCollaboratorDoc),
+      listSubcollection(uid, 'auditLogs', mapAuditLogDoc),
+      (async () => {
+        try {
+          const reqQ = query(
+            collection(db, 'accessRequests'),
+            where('targetOwnerUid', '==', uid),
+            limit(200),
+          );
+          const snap = await getDocs(reqQ);
+          return snap.docs.map((d) => mapAccessRequestDoc(d.data() as Record<string, unknown>));
+        } catch (err) {
+          handleFirestoreError(err, OperationType.LIST, 'accessRequests');
+        }
+      })(),
+    ]);
 
     const members = allMembers
       .filter((m) => m.familyTreeId === treeId)
@@ -1054,6 +1106,9 @@ export const firestoreStore = {
     const collaborators = allCollaborators
       .filter((c) => c.familyTreeId === treeId)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const accessRequests = incomingRequests
+      .filter((r) => r.familyTreeId === treeId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const auditLogs = allAuditLogs
       .filter((l) => l.familyTreeId === treeId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -1064,6 +1119,7 @@ export const firestoreStore = {
       relationships,
       stories,
       collaborators,
+      accessRequests,
       auditLogs,
     };
   },
@@ -1684,29 +1740,78 @@ export const firestoreStore = {
     return { deleted: true };
   },
 
-  async inviteCollaborator(treeId: number, email: string, role: string) {
+  async inviteCollaborator(
+    treeId: number,
+    email: string,
+    role: string,
+    options?: {
+      userName?: string;
+      requireApproval?: boolean;
+      activateImmediately?: boolean;
+      requestNote?: string;
+    },
+  ) {
     const { uid, profile } = await ensureUserDoc();
     const cleanEmail = clamp(email, 200).toLowerCase();
-    if (!cleanEmail) throw new Error('Email undangan wajib diisi.');
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      throw new Error('Alamat email Google yang valid wajib diisi.');
+    }
     const validRole: TreeRole =
-      role === 'admin' || role === 'editor' || role === 'owner' ? role : 'viewer';
+      role === 'admin' || role === 'editor' ? role : 'viewer';
+
+    const existingCollabs = (
+      await listSubcollection(uid, 'collaborators', mapCollaboratorDoc)
+    ).filter((c) => c.familyTreeId === treeId);
+
+    const duplicate = existingCollabs.find(
+      (c) =>
+        (c.invitedEmail?.toLowerCase() === cleanEmail ||
+          c.userEmail?.toLowerCase() === cleanEmail) &&
+        (c.status === 'active' || c.status === 'invited' || c.status === 'pending_approval'),
+    );
+    if (duplicate) {
+      throw new Error(
+        `Email ${cleanEmail} sudah terdaftar pada pohon ini dengan status "${duplicate.status}".`,
+      );
+    }
+
     const id = nextNumericId();
     const inviteToken = Math.random().toString(36).slice(2) + Date.now().toString(36);
     const nowIso = new Date().toISOString();
+    const userName = clamp(options?.userName, 120);
+    const requestNote = clamp(options?.requestNote, 300);
+
+    const status: CollaboratorStatus = options?.requireApproval
+      ? 'pending_approval'
+      : options?.activateImmediately
+        ? 'active'
+        : 'invited';
+
+    const docData: Record<string, unknown> = {
+      id,
+      ownerUid: uid,
+      familyTreeId: treeId,
+      invitedEmail: cleanEmail,
+      role: validRole,
+      requestedRole: validRole,
+      status,
+      inviteToken,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (userName) docData.userName = userName;
+    if (requestNote) docData.requestNote = requestNote;
+    if (status === 'active') {
+      docData.userEmail = cleanEmail;
+      docData.joinedAt = nowIso;
+      docData.reviewedBy = clamp(profile.name, 120);
+      docData.reviewedAt = nowIso;
+      docData.reviewNote = 'Diaktifkan langsung oleh Admin';
+    }
 
     const path = `users/${uid}/collaborators/${id}`;
     try {
-      await setDoc(doc(db, 'users', uid, 'collaborators', String(id)), {
-        id,
-        ownerUid: uid,
-        familyTreeId: treeId,
-        invitedEmail: cleanEmail,
-        role: validRole,
-        status: 'invited',
-        inviteToken,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(doc(db, 'users', uid, 'collaborators', String(id)), docData);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path);
     }
@@ -1714,24 +1819,39 @@ export const firestoreStore = {
     await writeAudit(uid, profile.name, {
       familyTreeId: treeId,
       arisanGroupId: null,
-      action: 'INVITE_COLLABORATOR',
+      action:
+        status === 'pending_approval'
+          ? 'SUBMIT_ACCESS_REQUEST'
+          : status === 'active'
+            ? 'ADD_ACTIVE_COLLABORATOR'
+            : 'INVITE_COLLABORATOR',
       entityType: 'tree_collaborator',
       entityId: String(id),
-      summary: `Mengundang ${cleanEmail} sebagai ${validRole}`,
+      summary:
+        status === 'pending_approval'
+          ? `Mencatat permintaan akses ${userName || cleanEmail} (${validRole}) ke antrean approval`
+          : status === 'active'
+            ? `Menambahkan & mengaktifkan ${userName || cleanEmail} sebagai ${validRole}`
+            : `Mengundang ${userName || cleanEmail} sebagai ${validRole}`,
     });
 
     const collaborator: TreeCollaborator = {
       id,
       familyTreeId: treeId,
       userId: null,
-      userName: null,
-      userEmail: null,
+      userName: userName || null,
+      userEmail: status === 'active' ? cleanEmail : null,
       invitedEmail: cleanEmail,
       role: validRole,
-      status: 'invited',
+      requestedRole: validRole,
+      status,
       inviteToken,
+      requestNote: requestNote || null,
+      reviewedBy: status === 'active' ? profile.name : null,
+      reviewedAt: status === 'active' ? nowIso : null,
+      reviewNote: status === 'active' ? 'Diaktifkan langsung oleh Admin' : null,
       createdAt: nowIso,
-      joinedAt: null,
+      joinedAt: status === 'active' ? nowIso : null,
     };
     return { collaborator };
   },
@@ -1739,7 +1859,12 @@ export const firestoreStore = {
   async updateCollaborator(
     treeId: number,
     collabId: number,
-    payload: { role?: string; revoke?: boolean },
+    payload: {
+      role?: string;
+      revoke?: boolean;
+      action?: 'approve' | 'reject' | 'revoke' | 'restore';
+      reviewNote?: string;
+    },
   ) {
     const { uid, profile } = await ensureUserDoc();
     const path = `users/${uid}/collaborators/${collabId}`;
@@ -1753,16 +1878,47 @@ export const firestoreStore = {
     }
     if (!snap.exists()) throw new Error('Kolaborator tidak ditemukan.');
     const existing = mapCollaboratorDoc(snap.data() as Record<string, unknown>);
+    if (existing.role === 'owner') {
+      throw new Error('Peran Owner utama tidak dapat diubah atau dicabut.');
+    }
 
+    const nowIso = new Date().toISOString();
+    const reviewNote = clamp(payload.reviewNote, 300);
     const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
-    if (payload.revoke) updates.status = 'revoked';
-    if (
-      payload.role === 'admin' ||
-      payload.role === 'editor' ||
-      payload.role === 'viewer' ||
-      payload.role === 'owner'
-    ) {
-      updates.role = payload.role;
+
+    const validRole: TreeRole | undefined =
+      payload.role === 'admin' || payload.role === 'editor' || payload.role === 'viewer'
+        ? payload.role
+        : undefined;
+
+    if (validRole) {
+      updates.role = validRole;
+    }
+
+    const action = payload.action ?? (payload.revoke ? 'revoke' : undefined);
+
+    if (action === 'approve' || action === 'restore') {
+      updates.status = 'active';
+      updates.joinedAt = existing.joinedAt || nowIso;
+      updates.reviewedBy = clamp(profile.name, 120);
+      updates.reviewedAt = nowIso;
+      updates.reviewNote =
+        reviewNote ||
+        (action === 'approve' ? 'Disetujui oleh Admin' : 'Akses dipulihkan oleh Admin');
+    } else if (action === 'reject') {
+      updates.status = 'rejected';
+      updates.reviewedBy = clamp(profile.name, 120);
+      updates.reviewedAt = nowIso;
+      updates.reviewNote = reviewNote || 'Permintaan akses ditolak oleh Admin';
+    } else if (action === 'revoke') {
+      updates.status = 'revoked';
+      updates.reviewedBy = clamp(profile.name, 120);
+      updates.reviewedAt = nowIso;
+      updates.reviewNote = reviewNote || 'Akses dicabut oleh Admin';
+    } else if (validRole) {
+      updates.reviewedBy = clamp(profile.name, 120);
+      updates.reviewedAt = nowIso;
+      if (reviewNote) updates.reviewNote = reviewNote;
     }
 
     try {
@@ -1771,20 +1927,277 @@ export const firestoreStore = {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
 
+    const label = existing.userName || existing.invitedEmail || `#${collabId}`;
+    const nextRole = (updates.role as TreeRole) ?? existing.role;
+    const auditAction =
+      action === 'approve'
+        ? 'APPROVE_COLLABORATOR'
+        : action === 'reject'
+          ? 'REJECT_COLLABORATOR'
+          : action === 'restore'
+            ? 'RESTORE_COLLABORATOR'
+            : action === 'revoke'
+              ? 'REVOKE_COLLABORATOR'
+              : 'UPDATE_COLLABORATOR_ROLE';
+
+    const auditSummary =
+      action === 'approve'
+        ? `Menyetujui akses ${label} sebagai ${nextRole}`
+        : action === 'reject'
+          ? `Menolak permintaan akses ${label}${reviewNote ? `: ${reviewNote}` : ''}`
+          : action === 'restore'
+            ? `Memulihkan akses ${label} sebagai ${nextRole}`
+            : action === 'revoke'
+              ? `Mencabut akses ${label}`
+              : `Mengubah peran ${label} menjadi ${nextRole}`;
+
     await writeAudit(uid, profile.name, {
       familyTreeId: treeId,
       arisanGroupId: null,
-      action: payload.revoke ? 'REVOKE_COLLABORATOR' : 'UPDATE_COLLABORATOR',
+      action: auditAction,
       entityType: 'tree_collaborator',
       entityId: String(collabId),
-      summary: `${payload.revoke ? 'Mencabut akses' : 'Memperbarui peran'} kolaborator #${collabId}`,
+      summary: auditSummary,
     });
 
     return {
       collaborator: {
         ...existing,
-        role: (updates.role as TreeRole) ?? existing.role,
-        status: (updates.status as TreeCollaborator['status']) ?? existing.status,
+        role: nextRole,
+        status: (updates.status as CollaboratorStatus) ?? existing.status,
+        joinedAt: (updates.joinedAt as string) ?? existing.joinedAt,
+        reviewedBy: (updates.reviewedBy as string) ?? existing.reviewedBy,
+        reviewedAt: (updates.reviewedAt as string) ?? existing.reviewedAt,
+        reviewNote: (updates.reviewNote as string) ?? existing.reviewNote,
+      },
+    };
+  },
+
+  async submitAccessRequest(payload: {
+    targetOwnerUid: string;
+    familyTreeId: number;
+    treeName: string;
+    requestedRole: 'admin' | 'editor' | 'viewer';
+    requestNote?: string;
+  }) {
+    const { uid, profile } = await ensureUserDoc();
+    const targetOwnerUid = clamp(payload.targetOwnerUid, 128);
+    if (!targetOwnerUid || !/^[a-zA-Z0-9_-]+$/.test(targetOwnerUid)) {
+      throw new Error('Tautan pengajuan akses tidak valid.');
+    }
+    if (targetOwnerUid === uid) {
+      throw new Error('Anda sudah menjadi Owner pada pohon keluarga ini.');
+    }
+    const familyTreeId = Number(payload.familyTreeId);
+    if (!Number.isFinite(familyTreeId) || familyTreeId <= 0) {
+      throw new Error('ID pohon keluarga tidak valid.');
+    }
+    const treeName = clamp(payload.treeName, 120) || 'Pohon Keluarga';
+    const requestedRole: 'admin' | 'editor' | 'viewer' =
+      payload.requestedRole === 'admin' || payload.requestedRole === 'editor'
+        ? payload.requestedRole
+        : 'viewer';
+    const requestNote = clamp(payload.requestNote, 300);
+
+    const id = nextNumericId();
+    const nowIso = new Date().toISOString();
+    const docData: Record<string, unknown> = {
+      id,
+      targetOwnerUid,
+      familyTreeId,
+      treeName,
+      requesterUid: uid,
+      requesterName: clamp(profile.name, 120) || 'Pengguna',
+      requesterEmail: clamp(profile.email, 200),
+      requestedRole,
+      status: 'pending_approval',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (requestNote) docData.requestNote = requestNote;
+
+    const path = `accessRequests/${id}`;
+    try {
+      await setDoc(doc(db, 'accessRequests', String(id)), docData);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path);
+    }
+
+    const request: AccessRequest = {
+      id,
+      targetOwnerUid,
+      familyTreeId,
+      treeName,
+      requesterUid: uid,
+      requesterName: profile.name,
+      requesterEmail: profile.email,
+      requestedRole,
+      approvedRole: null,
+      requestNote,
+      status: 'pending_approval',
+      reviewedBy: null,
+      reviewedAt: null,
+      reviewNote: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    return { request };
+  },
+
+  async listMyAccessRequests(): Promise<AccessRequest[]> {
+    const { uid } = await ensureUserDoc();
+    try {
+      const q = query(
+        collection(db, 'accessRequests'),
+        where('requesterUid', '==', uid),
+        limit(200),
+      );
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => mapAccessRequestDoc(d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'accessRequests');
+    }
+  },
+
+  async reviewAccessRequest(
+    requestId: number,
+    payload: {
+      decision: 'approved' | 'rejected';
+      approvedRole?: 'admin' | 'editor' | 'viewer';
+      reviewNote?: string;
+    },
+  ) {
+    const { uid, profile } = await ensureUserDoc();
+    const reqPath = `accessRequests/${requestId}`;
+    const reqRef = doc(db, 'accessRequests', String(requestId));
+
+    let snap;
+    try {
+      snap = await getDoc(reqRef);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, reqPath);
+    }
+    if (!snap.exists()) throw new Error('Permintaan akses tidak ditemukan.');
+    const existing = mapAccessRequestDoc(snap.data() as Record<string, unknown>);
+    if (existing.targetOwnerUid !== uid) {
+      throw new Error('Hanya Owner/Admin pohon yang dapat menyetujui permintaan ini.');
+    }
+    if (existing.status !== 'pending_approval') {
+      throw new Error('Permintaan akses ini sudah diproses sebelumnya.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const finalRole: 'admin' | 'editor' | 'viewer' =
+      payload.approvedRole === 'admin' ||
+      payload.approvedRole === 'editor' ||
+      payload.approvedRole === 'viewer'
+        ? payload.approvedRole
+        : existing.requestedRole;
+    const reviewNote =
+      clamp(payload.reviewNote, 300) ||
+      (payload.decision === 'approved'
+        ? `Disetujui sebagai ${finalRole}`
+        : 'Permintaan ditolak oleh Admin');
+
+    const updatePayload: Record<string, unknown> = {
+      status: payload.decision,
+      reviewedBy: clamp(profile.name, 120),
+      reviewedAt: nowIso,
+      reviewNote,
+      updatedAt: serverTimestamp(),
+    };
+    if (payload.decision === 'approved') {
+      updatePayload.approvedRole = finalRole;
+    }
+
+    try {
+      await updateDoc(reqRef, updatePayload);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, reqPath);
+    }
+
+    if (payload.decision === 'approved') {
+      const existingCollabs = (
+        await listSubcollection(uid, 'collaborators', mapCollaboratorDoc)
+      ).filter((c) => c.familyTreeId === existing.familyTreeId);
+      const emailLower = existing.requesterEmail.toLowerCase();
+      const matched = existingCollabs.find(
+        (c) =>
+          c.userEmail?.toLowerCase() === emailLower ||
+          c.invitedEmail?.toLowerCase() === emailLower,
+      );
+
+      if (matched && matched.role !== 'owner') {
+        const collabPath = `users/${uid}/collaborators/${matched.id}`;
+        try {
+          await updateDoc(doc(db, 'users', uid, 'collaborators', String(matched.id)), {
+            role: finalRole,
+            status: 'active',
+            userName: clamp(existing.requesterName, 120),
+            joinedAt: nowIso,
+            reviewedBy: clamp(profile.name, 120),
+            reviewedAt: nowIso,
+            reviewNote,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, collabPath);
+        }
+      } else if (!matched) {
+        const collabId = nextNumericId();
+        const collabPath = `users/${uid}/collaborators/${collabId}`;
+        const collabDoc: Record<string, unknown> = {
+          id: collabId,
+          ownerUid: uid,
+          familyTreeId: existing.familyTreeId,
+          userName: clamp(existing.requesterName, 120),
+          userEmail: emailLower,
+          invitedEmail: emailLower,
+          role: finalRole,
+          requestedRole: existing.requestedRole,
+          status: 'active',
+          joinedAt: nowIso,
+          reviewedBy: clamp(profile.name, 120),
+          reviewedAt: nowIso,
+          reviewNote,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (existing.requestNote) {
+          collabDoc.requestNote = clamp(existing.requestNote, 300);
+        }
+        try {
+          await setDoc(doc(db, 'users', uid, 'collaborators', String(collabId)), collabDoc);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, collabPath);
+        }
+      }
+    }
+
+    await writeAudit(uid, profile.name, {
+      familyTreeId: existing.familyTreeId,
+      arisanGroupId: null,
+      action:
+        payload.decision === 'approved' ? 'APPROVE_ACCESS_REQUEST' : 'REJECT_ACCESS_REQUEST',
+      entityType: 'access_request',
+      entityId: String(requestId),
+      summary:
+        payload.decision === 'approved'
+          ? `Menyetujui pengajuan akses ${existing.requesterName} (${existing.requesterEmail}) sebagai ${finalRole}`
+          : `Menolak pengajuan akses ${existing.requesterName} (${existing.requesterEmail})`,
+    });
+
+    return {
+      request: {
+        ...existing,
+        status: payload.decision,
+        approvedRole: payload.decision === 'approved' ? finalRole : null,
+        reviewedBy: profile.name,
+        reviewedAt: nowIso,
+        reviewNote,
+        updatedAt: nowIso,
       },
     };
   },

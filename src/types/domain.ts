@@ -97,6 +97,13 @@ export interface FamilyStory {
   createdAt: string;
 }
 
+export type CollaboratorStatus =
+  | 'pending_approval'
+  | 'invited'
+  | 'active'
+  | 'rejected'
+  | 'revoked';
+
 export interface TreeCollaborator {
   id: number;
   familyTreeId: number;
@@ -105,10 +112,34 @@ export interface TreeCollaborator {
   userEmail: string | null;
   invitedEmail: string | null;
   role: TreeRole;
-  status: 'invited' | 'active' | 'revoked';
+  requestedRole?: TreeRole | null;
+  status: CollaboratorStatus;
   inviteToken: string | null;
+  requestNote?: string | null;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  reviewNote?: string | null;
   createdAt: string;
   joinedAt: string | null;
+}
+
+export interface AccessRequest {
+  id: number;
+  targetOwnerUid: string;
+  familyTreeId: number;
+  treeName: string;
+  requesterUid: string;
+  requesterName: string;
+  requesterEmail: string;
+  requestedRole: 'admin' | 'editor' | 'viewer';
+  approvedRole: 'admin' | 'editor' | 'viewer' | null;
+  requestNote: string;
+  status: 'pending_approval' | 'approved' | 'rejected';
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ArisanGroupSummary {
@@ -226,6 +257,7 @@ export interface TreeDetailPayload {
   relationships: FamilyRelationship[];
   stories: FamilyStory[];
   collaborators: TreeCollaborator[];
+  accessRequests?: AccessRequest[];
   auditLogs: AuditLogEntry[];
 }
 
