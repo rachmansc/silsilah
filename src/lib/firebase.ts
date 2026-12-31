@@ -9,6 +9,7 @@ import {
   signInWithRedirect,
   signOut,
 } from 'firebase/auth';
+import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import bundledFirebaseConfig from '../../firebase-applet-config.json';
 
 const firebaseConfig = {
@@ -27,6 +28,27 @@ export const auth = getAuth(app);
 setPersistence(auth, browserLocalPersistence).catch(() => {
   // Fallback to default persistence if browser blocks local persistence
 });
+
+const firestoreDatabaseId =
+  import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
+  (firebaseConfig.projectId === bundledFirebaseConfig.projectId
+    ? bundledFirebaseConfig.firestoreDatabaseId
+    : undefined);
+
+export const db = firestoreDatabaseId
+  ? getFirestore(app, firestoreDatabaseId)
+  : getFirestore(app);
+
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+testConnection();
 
 export const googleAuthProvider = new GoogleAuthProvider();
 googleAuthProvider.addScope('openid');

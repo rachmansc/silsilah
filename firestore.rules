@@ -1,0 +1,627 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny catch-all (explicit security floor)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isVerifiedOwner(uid) {
+      return isSignedIn()
+        && request.auth.uid == uid
+        && request.auth.token.email_verified == true;
+    }
+
+    function parentUserExists(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function isNum(val) {
+      return val is int || val is float;
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptNum(data, field) {
+      return !(field in data) || isNum(data[field]);
+    }
+
+    function isOptBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isBoundedQuery() {
+      return request.query.limit != null && request.query.limit <= 500;
+    }
+
+    // -------------------------------------------------------------------------
+    // Standalone Blueprint Schema Validators (12 Entities)
+    // -------------------------------------------------------------------------
+    function isValidUserDoc(data, uid) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'avatarUrl', 'createdAt', 'updatedAt'])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && isNonEmptyStr(data.name, 120)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && data.email == request.auth.token.email
+        && isOptStr(data, 'avatarUrl', 2000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamilyTreeDoc(data, uid) {
+      return data.keys().hasAll(['id', 'ownerUid', 'name', 'description', 'visibility', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'name', 'description', 'visibility', 'shareToken', 'shareExpiresAt', 'archivedAt', 'createdAt', 'updatedAt'])
+        && isNum(data.id) && data.id > 0
+        && data.ownerUid == uid
+        && isValidId(data.ownerUid)
+        && isNonEmptyStr(data.name, 120)
+        && data.description is string && data.description.size() <= 1000
+        && data.visibility in ['private', 'members', 'public_limited']
+        && isOptStr(data, 'shareToken', 128)
+        && isOptStr(data, 'shareExpiresAt', 64)
+        && isOptStr(data, 'archivedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamilyMemberDoc(data, uid) {
+      return data.keys().hasAll(['id', 'ownerUid', 'familyTreeId', 'fullName', 'isLiving', 'privacyLevel', 'dataStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'familyTreeId', 'fullName', 'nickname', 'gender',
+          'birthDate', 'birthDateIsEstimated', 'deathDate', 'deathDateIsEstimated',
+          'isLiving', 'birthPlace', 'residence', 'occupation', 'education',
+          'biography', 'profilePhotoUrl', 'privacyLevel', 'dataStatus',
+          'branchName', 'notes', 'archivedAt', 'createdAt', 'updatedAt'
+        ])
+        && isNum(data.id) && data.id > 0
+        && data.ownerUid == uid
+        && isValidId(data.ownerUid)
+        && isNum(data.familyTreeId) && data.familyTreeId > 0
+        && isNonEmptyStr(data.fullName, 160)
+        && isOptStr(data, 'nickname', 80)
+        && isOptStr(data, 'gender', 20)
+        && isOptStr(data, 'birthDate', 32)
+        && isOptBool(data, 'birthDateIsEstimated')
+        && isOptStr(data, 'deathDate', 32)
+        && isOptBool(data, 'deathDateIsEstimated')
+        && data.isLiving is bool
+        && isOptStr(data, 'birthPlace', 120)
+        && isOptStr(data, 'residence', 160)
+        && isOptStr(data, 'occupation', 120)
+        && isOptStr(data, 'education', 120)
+        && isOptStr(data, 'biography', 4000)
+        && isOptStr(data, 'profilePhotoUrl', 950000)
+        && data.privacyLevel in ['public', 'family', 'private']
+        && data.dataStatus in ['confirmed', 'estimated', 'unknown']
+        && isOptStr(data, 'branchName', 100)
+        && isOptStr(data, 'notes', 2000)
+        && isOptStr(data, 'archivedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamilyRelationshipDoc(data, uid) {
+      return data.keys().hasAll(['id', 'ownerUid', 'familyTreeId', 'fromMemberId', 'toMemberId', 'relationshipType', 'subtype', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'familyTreeId', 'fromMemberId', 'toMemberId',
+          'relationshipType', 'subtype', 'startDate', 'endDate',
+          'verificationSource', 'notes', 'createdAt'
+        ])
+        && isNum(data.id) && data.id > 0
+        && data.ownerUid == uid
+        && isValidId(data.ownerUid)
+        && isNum(data.familyTreeId) && data.familyTreeId > 0
+        && isNum(data.fromMemberId) && data.fromMemberId > 0
+        && isNum(data.toMemberId) && data.toMemberId > 0
+        && data.fromMemberId != data.toMemberId
+        && data.relationshipType in ['parent_child', 'partner']
+        && data.subtype in ['biological', 'adoptive', 'step', 'guardian', 'married', 'divorced', 'other']
+        && isOptStr(data, 'startDate', 32)
+        && isOptStr(data, 'endDate', 32)
+        && isOptStr(data, 'verificationSource', 160)
+        && isOptStr(data, 'notes', 500)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFamilyStoryDoc(data, uid) {
+      return data.keys().hasAll(['id', 'ownerUid', 'familyTreeId', 'title', 'mediaType', 'privacyLevel', 'isHighlighted', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'familyTreeId', 'memberId', 'title', 'content',
+          'eventDate', 'mediaUrl', 'mediaCaption', 'mediaType', 'privacyLevel',
+          'isHighlighted', 'createdAt', 'updatedAt'
+        ])
+        && isNum(data.id) && data.id > 0
+        && data.ownerUid == uid
+        && isValidId(data.ownerUid)
+        && isNum(data.familyTreeId) && data.familyTreeId > 0
+        && isOptNum(data, 'memberId')
+        && isNonEmptyStr(data.title, 160)
+        && isOptStr(data, 'content', 4000)
+        && isOptStr(data, 'eventDate', 32)
+        && isOptStr(data, 'mediaUrl', 950000)
+        && isOptStr(data, 'mediaCaption', 240)
+        && data.mediaType in ['story', 'photo', 'document']
+        && data.privacyLevel in ['public', 'family', 'private']
+        && data.isHighlighted is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTreeCollaboratorDoc(data, uid) {
+      return data.keys().hasAll(['id', 'ownerUid', 'familyTreeId', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'familyTreeId', 'userName', 'userEmail', 'invitedEmail',
+          'role', 'status', 'inviteToken', 'createdAt', 'updatedAt', 'joinedAt'
+        ])
+        && isNum(data.id) && data.id > 0
+        && data.ownerUid == uid
+        && isValidId(data.ownerUid)
+        && isNum(data.familyTreeId) && data.familyTreeId > 0
+        && isOptStr(data, 'userName', 120)
+        && isOptStr(data, 'userEmail', 200)
+        && isOptStr(data, 'invitedEmail', 200)
+        && data.role in ['owner', 'admin', 'editor', 'viewer']
+        && data.status in ['invited', 'active', 'revoked']
+        && isOptStr(data, 'inviteToken', 128)
+        && isOptStr(data, 'joinedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArisanGroupDoc(data, uid) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'name', 'contributionAmount', 'currency',
+          'frequency', 'dueDay', 'penaltyEnabled', 'penaltyAmount',
+          'drawMethod', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'familyTreeId', 'name', 'description',
+          'contributionAmount', 'currency', 'frequency', 'dueDay',
+          'penaltyEnabled', 'penaltyAmount', 'drawMethod', 'rules',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isNum(data.id) && data.id > 0
+        && data.ownerUid == uid
+        && isValidId(data.ownerUid)
+        && isOptNum(data, 'familyTreeId')
+        && isNonEmptyStr(data.name, 120)
+        && isOptStr(data, 'description', 1000)
+        && isNum(data.contributionAmount) && data.contributionAmount > 0 && data.contributionAmount <= 1000000000
+        && isNonEmptyStr(data.currency, 10)
+        && data.frequency in ['monthly', 'biweekly', 'weekly']
+        && isNum(data.dueDay) && data.dueDay >= 1 && data.dueDay <= 28
+        && data.penaltyEnabled is bool
+        && isNum(data.penaltyAmount) && data.penaltyAmount >= 0 && data.penaltyAmount <= 100000000
+        && data.drawMethod in ['lottery', 'sequence', 'consensus', 'manual']
+        && isOptStr(data, 'rules', 2000)
+        && data.status in ['active', 'archived']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArisanMemberDoc(data, uid) {
+      return data.keys().hasAll(['id', 'ownerUid', 'groupId', 'displayName', 'role', 'sequenceNumber', 'status', 'joinedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'groupId', 'familyMemberId', 'displayName',
+          'contactNote', 'role', 'sequenceNumber', 'status', 'joinedAt'
+        ])
+        && isNum(data.id) && data.id > 0
+        && data.ownerUid == uid
+        && isValidId(data.ownerUid)
+        && isNum(data.groupId) && data.groupId > 0
+        && isOptNum(data, 'familyMemberId')
+        && isNonEmptyStr(data.displayName, 120)
+        && isOptStr(data, 'contactNote', 160)
+        && data.role in ['ketua', 'bendahara', 'anggota']
+        && isNum(data.sequenceNumber) && data.sequenceNumber >= 1
+        && data.status in ['active', 'inactive']
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidArisanPeriodDoc(data, uid) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'groupId', 'periodNumber', 'title', 'dueDate',
+          'contributionAmount', 'status', 'payoutAmount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'groupId', 'periodNumber', 'title', 'dueDate',
+          'meetingDate', 'contributionAmount', 'status', 'winnerMemberId',
+          'payoutAmount', 'drawMethodUsed', 'drawExecutedBy', 'drawExecutedAt',
+          'drawNotes', 'createdAt', 'updatedAt'
+        ])
+        && isNum(data.id) && data.id > 0
+        && data.ownerUid == uid
+        && isValidId(data.ownerUid)
+        && isNum(data.groupId) && data.groupId > 0
+        && isNum(data.periodNumber) && data.periodNumber >= 1
+        && isNonEmptyStr(data.title, 120)
+        && isNonEmptyStr(data.dueDate, 32)
+        && isOptStr(data, 'meetingDate', 32)
+        && isNum(data.contributionAmount) && data.contributionAmount > 0 && data.contributionAmount <= 1000000000
+        && data.status in ['open', 'closed']
+        && isOptNum(data, 'winnerMemberId')
+        && isNum(data.payoutAmount) && data.payoutAmount >= 0 && data.payoutAmount <= 10000000000
+        && isOptStr(data, 'drawMethodUsed', 40)
+        && isOptStr(data, 'drawExecutedBy', 120)
+        && isOptStr(data, 'drawExecutedAt', 64)
+        && isOptStr(data, 'drawNotes', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArisanPaymentDoc(data, uid) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'groupId', 'periodId', 'arisanMemberId',
+          'amount', 'penaltyPaid', 'paidAt', 'method', 'status',
+          'isOverpayment', 'isReversed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'groupId', 'periodId', 'arisanMemberId',
+          'amount', 'penaltyPaid', 'paidAt', 'method', 'status',
+          'isOverpayment', 'proofUrl', 'notes', 'verifiedBy',
+          'isReversed', 'reversalReason', 'createdAt', 'updatedAt'
+        ])
+        && isNum(data.id) && data.id > 0
+        && data.ownerUid == uid
+        && isValidId(data.ownerUid)
+        && isNum(data.groupId) && data.groupId > 0
+        && isNum(data.periodId) && data.periodId > 0
+        && isNum(data.arisanMemberId) && data.arisanMemberId > 0
+        && isNum(data.amount) && data.amount > 0 && data.amount <= 1000000000
+        && isNum(data.penaltyPaid) && data.penaltyPaid >= 0 && data.penaltyPaid <= 100000000
+        && isNonEmptyStr(data.paidAt, 32)
+        && data.method in ['transfer', 'tunai', 'ewallet']
+        && data.status in ['paid', 'partial', 'unpaid', 'late']
+        && data.isOverpayment is bool
+        && isOptStr(data, 'proofUrl', 950000)
+        && isOptStr(data, 'notes', 500)
+        && isOptStr(data, 'verifiedBy', 120)
+        && data.isReversed is bool
+        && isOptStr(data, 'reversalReason', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArisanCashTransactionDoc(data, uid) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'groupId', 'type', 'category',
+          'amount', 'signedDelta', 'transactionDate', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'groupId', 'type', 'category',
+          'amount', 'signedDelta', 'transactionDate', 'description',
+          'referencePaymentId', 'recordedBy', 'createdAt'
+        ])
+        && isNum(data.id) && data.id > 0
+        && data.ownerUid == uid
+        && isValidId(data.ownerUid)
+        && isNum(data.groupId) && data.groupId > 0
+        && data.type in ['income', 'expense', 'adjustment']
+        && isNonEmptyStr(data.category, 120)
+        && isNum(data.amount) && data.amount > 0 && data.amount <= 10000000000
+        && isNum(data.signedDelta) && data.signedDelta >= -10000000000 && data.signedDelta <= 10000000000
+        && isNonEmptyStr(data.transactionDate, 32)
+        && isOptStr(data, 'description', 500)
+        && isOptNum(data, 'referencePaymentId')
+        && isOptStr(data, 'recordedBy', 120)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLogDoc(data, uid) {
+      return data.keys().hasAll(['id', 'ownerUid', 'actorName', 'action', 'entityType', 'summary', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'familyTreeId', 'arisanGroupId', 'actorName',
+          'action', 'entityType', 'entityId', 'summary', 'createdAt'
+        ])
+        && isNum(data.id) && data.id > 0
+        && data.ownerUid == uid
+        && isValidId(data.ownerUid)
+        && isOptNum(data, 'familyTreeId')
+        && isOptNum(data, 'arisanGroupId')
+        && isNonEmptyStr(data.actorName, 120)
+        && isNonEmptyStr(data.action, 64)
+        && isNonEmptyStr(data.entityType, 64)
+        && isOptStr(data, 'entityId', 64)
+        && isNonEmptyStr(data.summary, 400)
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Root User Document & Strict Subcollections
+    // -------------------------------------------------------------------------
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isVerifiedOwner(uid);
+      allow list: if false;
+      allow create: if isValidId(uid)
+        && isVerifiedOwner(uid)
+        && isValidUserDoc(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid)
+        && isVerifiedOwner(uid)
+        && isValidUserDoc(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'avatarUrl', 'updatedAt']);
+      allow delete: if false;
+
+      match /trees/{treeId} {
+        allow get: if isValidId(uid) && isValidId(treeId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(treeId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && isValidFamilyTreeDoc(incoming(), uid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(treeId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && existing().ownerUid == request.auth.uid
+          && isValidFamilyTreeDoc(incoming(), uid)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'visibility', 'shareToken', 'shareExpiresAt', 'archivedAt', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      match /members/{memberId} {
+        allow get: if isValidId(uid) && isValidId(memberId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(memberId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && isValidFamilyMemberDoc(incoming(), uid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(memberId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && existing().ownerUid == request.auth.uid
+          && isValidFamilyMemberDoc(incoming(), uid)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().familyTreeId == existing().familyTreeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'nickname', 'gender', 'birthDate', 'birthDateIsEstimated',
+            'deathDate', 'deathDateIsEstimated', 'isLiving', 'birthPlace', 'residence',
+            'occupation', 'education', 'biography', 'profilePhotoUrl', 'privacyLevel',
+            'dataStatus', 'branchName', 'notes', 'archivedAt', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      match /relationships/{relId} {
+        allow get: if isValidId(uid) && isValidId(relId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(relId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && isValidFamilyRelationshipDoc(incoming(), uid)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(uid) && isValidId(relId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && existing().ownerUid == request.auth.uid;
+      }
+
+      match /stories/{storyId} {
+        allow get: if isValidId(uid) && isValidId(storyId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(storyId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && isValidFamilyStoryDoc(incoming(), uid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(storyId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && existing().ownerUid == request.auth.uid
+          && isValidFamilyStoryDoc(incoming(), uid)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().familyTreeId == existing().familyTreeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'content', 'eventDate', 'mediaUrl', 'mediaCaption',
+            'mediaType', 'privacyLevel', 'isHighlighted', 'updatedAt'
+          ]);
+        allow delete: if isValidId(uid) && isValidId(storyId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && existing().ownerUid == request.auth.uid;
+      }
+
+      match /collaborators/{collabId} {
+        allow get: if isValidId(uid) && isValidId(collabId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(collabId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && isValidTreeCollaboratorDoc(incoming(), uid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(collabId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && existing().ownerUid == request.auth.uid
+          && isValidTreeCollaboratorDoc(incoming(), uid)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().familyTreeId == existing().familyTreeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'joinedAt', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /arisanGroups/{groupId} {
+        allow get: if isValidId(uid) && isValidId(groupId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(groupId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && isValidArisanGroupDoc(incoming(), uid)
+          && incoming().status == 'active'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(groupId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && existing().ownerUid == request.auth.uid
+          && existing().status == 'active'
+          && isValidArisanGroupDoc(incoming(), uid)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'rules', 'status', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      match /arisanMembers/{arisanMemberId} {
+        allow get: if isValidId(uid) && isValidId(arisanMemberId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(arisanMemberId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && isValidArisanMemberDoc(incoming(), uid)
+          && incoming().joinedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(arisanMemberId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && existing().ownerUid == request.auth.uid
+          && isValidArisanMemberDoc(incoming(), uid)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().groupId == existing().groupId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'contactNote', 'role', 'status']);
+        allow delete: if false;
+      }
+
+      match /arisanPeriods/{periodId} {
+        allow get: if isValidId(uid) && isValidId(periodId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(periodId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && isValidArisanPeriodDoc(incoming(), uid)
+          && incoming().status == 'open'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(periodId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && existing().ownerUid == request.auth.uid
+          && existing().status == 'open'
+          && isValidArisanPeriodDoc(incoming(), uid)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().groupId == existing().groupId
+          && incoming().periodNumber == existing().periodNumber
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'winnerMemberId', 'payoutAmount', 'drawMethodUsed',
+            'drawExecutedBy', 'drawExecutedAt', 'drawNotes', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      match /arisanPayments/{paymentId} {
+        allow get: if isValidId(uid) && isValidId(paymentId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(paymentId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && isValidArisanPaymentDoc(incoming(), uid)
+          && incoming().isReversed == false
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(paymentId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && existing().ownerUid == request.auth.uid
+          && existing().isReversed == false
+          && incoming().isReversed == true
+          && isValidArisanPaymentDoc(incoming(), uid)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().groupId == existing().groupId
+          && incoming().periodId == existing().periodId
+          && incoming().arisanMemberId == existing().arisanMemberId
+          && incoming().amount == existing().amount
+          && incoming().penaltyPaid == existing().penaltyPaid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['isReversed', 'reversalReason', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /arisanTransactions/{txId} {
+        allow get: if isValidId(uid) && isValidId(txId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(txId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && isValidArisanCashTransactionDoc(incoming(), uid)
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      match /auditLogs/{logId} {
+        allow get: if isValidId(uid) && isValidId(logId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(logId)
+          && isVerifiedOwner(uid)
+          && parentUserExists(uid)
+          && isValidAuditLogDoc(incoming(), uid)
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+  }
+}

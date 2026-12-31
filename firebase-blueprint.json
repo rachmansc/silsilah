@@ -1,0 +1,311 @@
+{
+  "entities": {
+    "UserDoc": {
+      "title": "UserDoc",
+      "description": "Authenticated user account root document owning family trees and arisan records.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "avatarUrl": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "createdAt", "updatedAt"]
+    },
+    "FamilyTreeDoc": {
+      "title": "FamilyTreeDoc",
+      "description": "A family tree workspace owned by a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "visibility": { "type": "string", "enum": ["private", "members", "public_limited"] },
+        "shareToken": { "type": "string", "maxLength": 128 },
+        "shareExpiresAt": { "type": "string", "maxLength": 64 },
+        "archivedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "name", "description", "visibility", "createdAt", "updatedAt"]
+    },
+    "FamilyMemberDoc": {
+      "title": "FamilyMemberDoc",
+      "description": "An individual family member belonging to a family tree.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "familyTreeId": { "type": "number" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "nickname": { "type": "string", "maxLength": 80 },
+        "gender": { "type": "string", "maxLength": 20 },
+        "birthDate": { "type": "string", "maxLength": 32 },
+        "birthDateIsEstimated": { "type": "boolean" },
+        "deathDate": { "type": "string", "maxLength": 32 },
+        "deathDateIsEstimated": { "type": "boolean" },
+        "isLiving": { "type": "boolean" },
+        "birthPlace": { "type": "string", "maxLength": 120 },
+        "residence": { "type": "string", "maxLength": 160 },
+        "occupation": { "type": "string", "maxLength": 120 },
+        "education": { "type": "string", "maxLength": 120 },
+        "biography": { "type": "string", "maxLength": 4000 },
+        "profilePhotoUrl": { "type": "string", "maxLength": 950000 },
+        "privacyLevel": { "type": "string", "enum": ["public", "family", "private"] },
+        "dataStatus": { "type": "string", "enum": ["confirmed", "estimated", "unknown"] },
+        "branchName": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "archivedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "familyTreeId", "fullName", "isLiving", "privacyLevel", "dataStatus", "createdAt", "updatedAt"]
+    },
+    "FamilyRelationshipDoc": {
+      "title": "FamilyRelationshipDoc",
+      "description": "A relationship connecting two family members in a tree.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "familyTreeId": { "type": "number" },
+        "fromMemberId": { "type": "number" },
+        "toMemberId": { "type": "number" },
+        "relationshipType": { "type": "string", "enum": ["parent_child", "partner"] },
+        "subtype": { "type": "string", "enum": ["biological", "adoptive", "step", "guardian", "married", "divorced", "other"] },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "verificationSource": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "familyTreeId", "fromMemberId", "toMemberId", "relationshipType", "subtype", "createdAt"]
+    },
+    "FamilyStoryDoc": {
+      "title": "FamilyStoryDoc",
+      "description": "A family story, photo, or historical document, optionally highlighted on dashboard.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "familyTreeId": { "type": "number" },
+        "memberId": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "content": { "type": "string", "maxLength": 4000 },
+        "eventDate": { "type": "string", "maxLength": 32 },
+        "mediaUrl": { "type": "string", "maxLength": 950000 },
+        "mediaCaption": { "type": "string", "maxLength": 240 },
+        "mediaType": { "type": "string", "enum": ["story", "photo", "document"] },
+        "privacyLevel": { "type": "string", "enum": ["public", "family", "private"] },
+        "isHighlighted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "familyTreeId", "title", "mediaType", "privacyLevel", "isHighlighted", "createdAt", "updatedAt"]
+    },
+    "TreeCollaboratorDoc": {
+      "title": "TreeCollaboratorDoc",
+      "description": "Collaborator invitation or role entry on a family tree.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "familyTreeId": { "type": "number" },
+        "userName": { "type": "string", "maxLength": 120 },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "invitedEmail": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["owner", "admin", "editor", "viewer"] },
+        "status": { "type": "string", "enum": ["invited", "active", "revoked"] },
+        "inviteToken": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "joinedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ownerUid", "familyTreeId", "role", "status", "createdAt", "updatedAt"]
+    },
+    "ArisanGroupDoc": {
+      "title": "ArisanGroupDoc",
+      "description": "A family Arisan group and its configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "familyTreeId": { "type": "number" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "contributionAmount": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "frequency": { "type": "string", "enum": ["monthly", "biweekly", "weekly"] },
+        "dueDay": { "type": "number" },
+        "penaltyEnabled": { "type": "boolean" },
+        "penaltyAmount": { "type": "number" },
+        "drawMethod": { "type": "string", "enum": ["lottery", "sequence", "consensus", "manual"] },
+        "rules": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "name", "contributionAmount", "currency", "frequency", "dueDay", "penaltyEnabled", "penaltyAmount", "drawMethod", "status", "createdAt", "updatedAt"]
+    },
+    "ArisanMemberDoc": {
+      "title": "ArisanMemberDoc",
+      "description": "A participant in an Arisan group.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "number" },
+        "familyMemberId": { "type": "number" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "contactNote": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["ketua", "bendahara", "anggota"] },
+        "sequenceNumber": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "groupId", "displayName", "role", "sequenceNumber", "status", "joinedAt"]
+    },
+    "ArisanPeriodDoc": {
+      "title": "ArisanPeriodDoc",
+      "description": "An Arisan collection and draw period.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "number" },
+        "periodNumber": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "meetingDate": { "type": "string", "maxLength": 32 },
+        "contributionAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "winnerMemberId": { "type": "number" },
+        "payoutAmount": { "type": "number" },
+        "drawMethodUsed": { "type": "string", "maxLength": 40 },
+        "drawExecutedBy": { "type": "string", "maxLength": 120 },
+        "drawExecutedAt": { "type": "string", "maxLength": 64 },
+        "drawNotes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "groupId", "periodNumber", "title", "dueDate", "contributionAmount", "status", "payoutAmount", "createdAt", "updatedAt"]
+    },
+    "ArisanPaymentDoc": {
+      "title": "ArisanPaymentDoc",
+      "description": "A recorded Arisan contribution payment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "number" },
+        "periodId": { "type": "number" },
+        "arisanMemberId": { "type": "number" },
+        "amount": { "type": "number" },
+        "penaltyPaid": { "type": "number" },
+        "paidAt": { "type": "string", "maxLength": 32 },
+        "method": { "type": "string", "enum": ["transfer", "tunai", "ewallet"] },
+        "status": { "type": "string", "enum": ["paid", "partial", "unpaid", "late"] },
+        "isOverpayment": { "type": "boolean" },
+        "proofUrl": { "type": "string", "maxLength": 950000 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "verifiedBy": { "type": "string", "maxLength": 120 },
+        "isReversed": { "type": "boolean" },
+        "reversalReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "groupId", "periodId", "arisanMemberId", "amount", "penaltyPaid", "paidAt", "method", "status", "isOverpayment", "isReversed", "createdAt", "updatedAt"]
+    },
+    "ArisanCashTransactionDoc": {
+      "title": "ArisanCashTransactionDoc",
+      "description": "A ledger entry in an Arisan group's cash book.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "number" },
+        "type": { "type": "string", "enum": ["income", "expense", "adjustment"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "signedDelta": { "type": "number" },
+        "transactionDate": { "type": "string", "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 500 },
+        "referencePaymentId": { "type": "number" },
+        "recordedBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "groupId", "type", "category", "amount", "signedDelta", "transactionDate", "createdAt"]
+    },
+    "AuditLogDoc": {
+      "title": "AuditLogDoc",
+      "description": "Immutable activity audit log record for user changes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "familyTreeId": { "type": "number" },
+        "arisanGroupId": { "type": "number" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "entityType": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "entityId": { "type": "string", "maxLength": 64 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "actorName", "action", "entityType", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserDoc" },
+      "description": "Root user profile document containing private user info."
+    },
+    "/users/{uid}/trees/{treeId}": {
+      "schema": { "$ref": "#/entities/FamilyTreeDoc" },
+      "description": "Family trees owned by the user."
+    },
+    "/users/{uid}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/FamilyMemberDoc" },
+      "description": "Family members across the user's trees."
+    },
+    "/users/{uid}/relationships/{relId}": {
+      "schema": { "$ref": "#/entities/FamilyRelationshipDoc" },
+      "description": "Parent-child and partner relationships."
+    },
+    "/users/{uid}/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/FamilyStoryDoc" },
+      "description": "Family stories, photos, documents, and dashboard gallery highlights."
+    },
+    "/users/{uid}/collaborators/{collabId}": {
+      "schema": { "$ref": "#/entities/TreeCollaboratorDoc" },
+      "description": "Collaborator records per family tree."
+    },
+    "/users/{uid}/arisanGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/ArisanGroupDoc" },
+      "description": "Arisan Keluarga groups owned by the user."
+    },
+    "/users/{uid}/arisanMembers/{arisanMemberId}": {
+      "schema": { "$ref": "#/entities/ArisanMemberDoc" },
+      "description": "Participants in Arisan groups."
+    },
+    "/users/{uid}/arisanPeriods/{periodId}": {
+      "schema": { "$ref": "#/entities/ArisanPeriodDoc" },
+      "description": "Periods and draw results for Arisan groups."
+    },
+    "/users/{uid}/arisanPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/ArisanPaymentDoc" },
+      "description": "Contribution payments and reversals for Arisan periods."
+    },
+    "/users/{uid}/arisanTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/ArisanCashTransactionDoc" },
+      "description": "Cash book transactions for Arisan groups."
+    },
+    "/users/{uid}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogDoc" },
+      "description": "Append-only audit trail for family tree and Arisan actions."
+    }
+  }
+}

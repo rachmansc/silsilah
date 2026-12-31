@@ -26,7 +26,7 @@ import {
   signInWithGoogleRedirect,
   type ParsedAuthError,
 } from './lib/firebase.ts';
-import { api } from './lib/api.ts';
+import { api, resetFirestoreStoreCache } from './lib/api.ts';
 import type {
   ArisanGroupSummary,
   AuditLogEntry,
@@ -103,6 +103,7 @@ export default function App() {
       setAuthError(parseGoogleAuthError(err));
     });
     const unsub = onAuthStateChanged(auth, (u) => {
+      resetFirestoreStoreCache();
       setFbUser(u);
       setAuthReady(true);
     });
@@ -153,11 +154,16 @@ export default function App() {
     if (fbUser && !publicToken) {
       loadBootstrap();
     } else if (!fbUser) {
+      resetFirestoreStoreCache();
       setUserProfile(null);
       setTrees([]);
       setTreeDetail(null);
       setActiveTreeId(null);
       setArisanGroups([]);
+      setSelectedArisanId(null);
+      setRecentActivity([]);
+      setSelectedMember(null);
+      setGlobalError(null);
     }
   }, [fbUser, loadBootstrap, publicToken]);
 
