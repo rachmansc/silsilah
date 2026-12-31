@@ -48,7 +48,20 @@ import { ArisanModule } from './components/ArisanModule.tsx';
 import { AccessAndExportView } from './components/AccessAndExportView.tsx';
 import { AccessRequestView } from './components/AccessRequestView.tsx';
 import { SectionEmptyState } from './components/SectionEmptyState.tsx';
+import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'motion/react';
 import { getInitials } from './utils/kinship.ts';
+import {
+  AmbientGridBackdrop,
+  DynamicGlassSurface,
+  MagneticButton,
+  RadarPulseBeacon,
+  SPRING_FLUID,
+  SPRING_SNAPPY,
+  ScrambleText,
+  SpringDrawer,
+  SpringModal,
+  TopLoadingBar,
+} from './components/motion/MotionPrimitives.tsx';
 
 const SECTION_TITLES: Record<AppSection, string> = {
   dashboard: 'Beranda',
@@ -282,22 +295,33 @@ export default function App() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f3f7fd]">
-        <div className="rounded-3xl bg-white px-7 py-5 text-sm font-semibold text-[#143466] border border-blue-100 shadow-xs">
-          Memuat AkarKeluarga...
+      <MotionConfig reducedMotion="user">
+        <div className="relative min-h-screen flex items-center justify-center bg-[#f3f7fd] overflow-hidden">
+          <AmbientGridBackdrop variant="light" className="fixed inset-0 h-full w-full" />
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={SPRING_FLUID}
+            className="relative z-10 flex items-center gap-3 rounded-3xl bg-white/85 backdrop-blur-xl px-7 py-5 text-sm font-semibold text-[#143466] border border-blue-100/90 shadow-lg shadow-blue-900/5"
+          >
+            <RadarPulseBeacon color="sky" size="md" />
+            <ScrambleText text="Memuat AkarKeluarga..." durationMs={520} />
+          </motion.div>
         </div>
-      </div>
+      </MotionConfig>
     );
   }
 
   if (!fbUser) {
     return (
-      <LandingView
-        onSignIn={handleSignIn}
-        onSignInRedirect={handleSignInRedirect}
-        signingIn={signingIn}
-        authError={authError}
-      />
+      <MotionConfig reducedMotion="user">
+        <LandingView
+          onSignIn={handleSignIn}
+          onSignInRedirect={handleSignInRedirect}
+          signingIn={signingIn}
+          authError={authError}
+        />
+      </MotionConfig>
     );
   }
 
@@ -309,8 +333,10 @@ export default function App() {
         familyTreeId={joinRequestParams.familyTreeId}
         treeName={joinRequestParams.treeName}
         onBackToApp={() => {
+          const targetTreeId = joinRequestParams.familyTreeId;
           window.history.replaceState({}, '', '/');
           setJoinRequestParams(null);
+          loadBootstrap(targetTreeId);
         }}
       />
     );
@@ -342,82 +368,107 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f3f7fd] text-[#0f2444] lg:flex">
-      {/* Desktop Left Sidebar */}
-      <aside className="no-print hidden lg:flex lg:w-68 lg:shrink-0 lg:flex-col lg:justify-between border-r border-blue-100/90 bg-white px-4 py-5 sticky top-0 h-screen">
-        <div className="space-y-5 overflow-y-auto no-scrollbar">
-          <div className="flex items-center justify-between px-2">
-            <button
-              type="button"
-              onClick={() => setSection('dashboard')}
-              className="text-left cursor-pointer"
-            >
-              <span className="text-lg font-extrabold tracking-tight text-[#12305c]">
-                AkarKeluarga
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setCreateTreeOpen(true)}
-              title="Buat Pohon Keluarga Baru"
-              className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#edf4ff] text-[#1d5fd1] hover:bg-[#dce9ff] cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-          </div>
+    <MotionConfig reducedMotion="user">
+      <div className="relative min-h-screen bg-[#f3f7fd] text-[#0f2444] lg:flex">
+        {/* Interactive Ambient Particle & Architectural Grid Backdrop */}
+        <AmbientGridBackdrop
+          variant="light"
+          className="no-print fixed inset-0 z-0 h-full w-full"
+        />
 
-          {/* Active Tree Switcher */}
-          {trees.length > 0 && (
-            <div className="px-1">
-              <label className="block px-1 text-[11px] font-bold text-slate-400 mb-1">
-                Pohon Aktif
-              </label>
-              <select
-                value={activeTreeId ?? ''}
-                onChange={(e) => setActiveTreeId(Number(e.target.value))}
-                className="h-10 w-full rounded-xl border border-blue-100 bg-[#f6f9ff] px-3 text-xs font-bold text-[#0f2444]"
+        {/* Elastic Top Loading Bar */}
+        <TopLoadingBar active={loadingApp || loadingTreeDetail} />
+
+        {/* Desktop Left Sidebar with Glassmorphism & Liquid Morphing Nav */}
+        <aside className="no-print relative z-20 hidden lg:flex lg:w-68 lg:shrink-0 lg:flex-col lg:justify-between border-r border-blue-100/90 bg-white/82 backdrop-blur-xl px-4 py-5 sticky top-0 h-screen">
+          <div className="space-y-5 overflow-y-auto no-scrollbar">
+            <div className="flex items-center justify-between px-2">
+              <motion.button
+                type="button"
+                whileHover={{ x: 1.5 }}
+                whileTap={{ scale: 0.97 }}
+                transition={SPRING_SNAPPY}
+                onClick={() => setSection('dashboard')}
+                className="text-left cursor-pointer"
               >
-                {trees.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+                <span className="text-lg font-extrabold tracking-tight text-[#12305c]">
+                  AkarKeluarga
+                </span>
+              </motion.button>
+              <MagneticButton
+                type="button"
+                strength={5}
+                onClick={() => setCreateTreeOpen(true)}
+                title="Buat Pohon Keluarga Baru"
+                className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#edf4ff] text-[#1d5fd1] hover:bg-[#dce9ff] cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+              </MagneticButton>
             </div>
-          )}
 
-          {/* Nav Links */}
-          <nav className="space-y-1">
-            {sidebarItems.map((item) => {
-              const Icon = item.icon;
-              const active = section === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSection(item.id)}
-                  className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-bold transition-all cursor-pointer ${
-                    active
-                      ? 'bg-[#14315e] text-white shadow-sm'
-                      : 'text-slate-600 hover:bg-[#edf4ff] hover:text-[#143466]'
-                  }`}
+            {/* Active Tree Switcher */}
+            {trees.length > 0 && (
+              <div className="px-1">
+                <label className="block px-1 text-[11px] font-bold text-slate-400 mb-1">
+                  Pohon Aktif
+                </label>
+                <select
+                  value={activeTreeId ?? ''}
+                  onChange={(e) => setActiveTreeId(Number(e.target.value))}
+                  className="h-10 w-full rounded-xl border border-blue-100 bg-[#f6f9ff]/90 px-3 text-xs font-bold text-[#0f2444] transition-colors focus:border-[#2563eb] focus:outline-none"
                 >
-                  <Icon className={`h-4 w-4 ${active ? 'text-[#7cc0ff]' : 'text-slate-400'}`} />
-                  <span className="truncate">{item.label}</span>
-                  {item.id === 'access' && pendingApprovalCount > 0 && (
-                    <span
-                      className={`ml-auto text-xs font-mono-num tabular-nums font-bold ${
-                        active ? 'text-[#7cc0ff]' : 'text-amber-700'
+                  {trees.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.role === 'owner' ? t.name : `${t.name} (${t.role.toUpperCase()})`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Liquid Morphing Nav Links */}
+            <LayoutGroup id="desktop-sidebar-nav">
+              <nav className="space-y-1">
+                {sidebarItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = section === item.id;
+                  return (
+                    <motion.button
+                      key={item.id}
+                      type="button"
+                      whileTap={{ scale: 0.98 }}
+                      onClick={() => setSection(item.id)}
+                      className={`relative flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-bold transition-colors cursor-pointer ${
+                        active
+                          ? 'text-white'
+                          : 'text-slate-600 hover:bg-[#edf4ff]/80 hover:text-[#143466]'
                       }`}
                     >
-                      ({pendingApprovalCount})
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
+                      {active && (
+                        <motion.span
+                          layoutId="sidebar-active-pill"
+                          transition={SPRING_SNAPPY}
+                          className="absolute inset-0 -z-10 rounded-2xl bg-gradient-to-r from-[#112a52] to-[#1a4382] shadow-md shadow-blue-950/15"
+                        />
+                      )}
+                      <Icon className={`h-4 w-4 transition-colors ${active ? 'text-[#7cc0ff]' : 'text-slate-400'}`} />
+                      <span className="truncate">{item.label}</span>
+                      {item.id === 'access' && pendingApprovalCount > 0 && (
+                        <span
+                          className={`ml-auto inline-flex items-center gap-1.5 text-xs font-mono-num tabular-nums font-bold ${
+                            active ? 'text-[#7cc0ff]' : 'text-amber-700'
+                          }`}
+                        >
+                          <RadarPulseBeacon color="amber" size="sm" />
+                          ({pendingApprovalCount})
+                        </span>
+                      )}
+                    </motion.button>
+                  );
+                })}
+              </nav>
+            </LayoutGroup>
+          </div>
 
         {/* Account Footer */}
         {userProfile && (
@@ -457,63 +508,87 @@ export default function App() {
       </aside>
 
       {/* Main Content Viewport */}
-      <main className="flex-1 min-w-0 pb-24 lg:pb-10">
+      <main className="relative z-10 flex-1 min-w-0 pb-24 lg:pb-10">
         <div className="mx-auto max-w-6xl lg:px-7 lg:py-6">
-          {/* Sub-page Header Bar (visible when not on dashboard) */}
+          {/* Sub-page Header Bar (Dynamic Glassmorphism + Scramble Title) */}
           {section !== 'dashboard' && (
-            <header className="no-print sticky top-0 z-20 flex items-center justify-between gap-3 bg-[#f3f7fd]/95 px-4 py-3.5 backdrop-blur-md lg:static lg:bg-transparent lg:px-0 lg:pt-0 lg:pb-5">
-              <div className="flex items-center gap-3 min-w-0">
+            <DynamicGlassSurface
+              tone="light"
+              className="no-print sticky top-0 z-20 border-b border-blue-100/70 bg-[#f3f7fd]/80 px-4 py-3.5 lg:static lg:border-b-0 lg:bg-transparent lg:backdrop-blur-none lg:px-0 lg:pt-0 lg:pb-5"
+            >
+              <header className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <MagneticButton
+                    type="button"
+                    strength={5}
+                    onClick={() => setSection('dashboard')}
+                    aria-label="Kembali ke beranda"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/90 text-[#143466] border border-blue-100 shadow-xs hover:bg-[#edf4ff] cursor-pointer"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </MagneticButton>
+                  <div className="min-w-0">
+                    <h1 className="truncate text-lg font-extrabold text-[#0f2444]">
+                      <ScrambleText key={section} text={SECTION_TITLES[section]} durationMs={360} />
+                    </h1>
+                    {activeTree && section !== 'arisan' && (
+                      <p className="truncate text-xs text-slate-500">
+                        {activeTree.name} ·{' '}
+                        <span className="font-mono-num tabular-nums">{activeTree.memberCount}</span>{' '}
+                        anggota
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {trees.length > 1 && section !== 'arisan' && (
+                  <select
+                    value={activeTreeId ?? ''}
+                    onChange={(e) => setActiveTreeId(Number(e.target.value))}
+                    className="h-9 max-w-[160px] rounded-xl border border-blue-100 bg-white px-2.5 text-xs font-bold text-[#0f2444] lg:hidden"
+                  >
+                    {trees.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.role === 'owner' ? t.name : `${t.name} (${t.role.toUpperCase()})`}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </header>
+            </DynamicGlassSurface>
+          )}
+
+          <AnimatePresence>
+            {globalError && (
+              <motion.div
+                initial={{ opacity: 0, y: -10, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -8, scale: 0.98 }}
+                transition={SPRING_SNAPPY}
+                className="mx-4 mb-4 flex items-center justify-between gap-3 rounded-2xl bg-red-50/95 backdrop-blur-md border border-red-200 px-4 py-3 text-xs font-medium text-red-700 lg:mx-0"
+              >
+                <span>{globalError}</span>
                 <button
                   type="button"
-                  onClick={() => setSection('dashboard')}
-                  aria-label="Kembali ke beranda"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white text-[#143466] border border-blue-100 shadow-xs hover:bg-[#edf4ff] cursor-pointer"
+                  onClick={() => setGlobalError(null)}
+                  className="cursor-pointer"
                 >
-                  <ArrowLeft className="h-4 w-4" />
+                  <X className="h-4 w-4" />
                 </button>
-                <div className="min-w-0">
-                  <h1 className="truncate text-lg font-extrabold text-[#0f2444]">
-                    {SECTION_TITLES[section]}
-                  </h1>
-                  {activeTree && section !== 'arisan' && (
-                    <p className="truncate text-xs text-slate-500">
-                      {activeTree.name} · {activeTree.memberCount} anggota
-                    </p>
-                  )}
-                </div>
-              </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
-              {trees.length > 1 && section !== 'arisan' && (
-                <select
-                  value={activeTreeId ?? ''}
-                  onChange={(e) => setActiveTreeId(Number(e.target.value))}
-                  className="h-9 max-w-[160px] rounded-xl border border-blue-100 bg-white px-2.5 text-xs font-bold text-[#0f2444] lg:hidden"
-                >
-                  {trees.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </header>
-          )}
-
-          {globalError && (
-            <div className="mx-4 mb-4 flex items-center justify-between gap-3 rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-xs font-medium text-red-700 lg:mx-0">
-              <span>{globalError}</span>
-              <button
-                type="button"
-                onClick={() => setGlobalError(null)}
-                className="cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          )}
-
-          {/* Active Section Views */}
-          {section === 'dashboard' && userProfile && (
+          {/* Active Section Views with Liquid Spring Morph Transition */}
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={section}
+              initial={{ opacity: 0, y: 12, scale: 0.99 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.99 }}
+              transition={SPRING_FLUID}
+            >
+              {section === 'dashboard' && userProfile && (
             <DashboardHome
               user={userProfile}
               trees={trees}
@@ -734,203 +809,205 @@ export default function App() {
               )}
             </div>
           )}
+            </motion.div>
+          </AnimatePresence>
         </div>
       </main>
 
-      {/* Mobile Curved Floating Bottom Navigation Bar matching Ui_mobile_design_42bddc3e.jpg */}
+      {/* Mobile Curved Floating Bottom Navigation Bar with Dynamic Glassmorphism & Morphing Indicator */}
       <nav
         aria-label="Navigasi utama mobile"
         className="no-print fixed bottom-0 left-0 right-0 z-40 lg:hidden"
       >
-        <div className="relative mx-auto flex h-16 max-w-md items-center justify-around rounded-t-[28px] bg-white/95 px-3 shadow-[0_-8px_28px_rgba(15,36,68,0.10)] backdrop-blur-md border-t border-blue-100/80">
-          <button
-            type="button"
-            onClick={() => setSection('dashboard')}
-            aria-label="Beranda"
-            className={`flex min-h-[44px] min-w-[48px] flex-col items-center justify-center gap-0.5 cursor-pointer ${
-              section === 'dashboard' ? 'text-[#0f2444]' : 'text-slate-400'
-            }`}
-          >
-            <Home className="h-5 w-5" />
-            <span className="text-[10px] font-bold">Beranda</span>
-          </button>
+        <LayoutGroup id="mobile-bottom-nav">
+          <div className="relative mx-auto flex h-16 max-w-md items-center justify-around rounded-t-[28px] bg-white/88 px-3 shadow-[0_-8px_28px_rgba(15,36,68,0.12)] backdrop-blur-xl border-t border-blue-100/80">
+            {[
+              { id: 'dashboard' as const, label: 'Beranda', icon: Home, aria: 'Beranda' },
+              { id: 'members' as const, label: 'Anggota', icon: Search, aria: 'Cari Anggota' },
+            ].map((item) => {
+              const Icon = item.icon;
+              const isActive = section === item.id;
+              return (
+                <motion.button
+                  key={item.id}
+                  type="button"
+                  whileTap={{ scale: 0.92 }}
+                  onClick={() => setSection(item.id)}
+                  aria-label={item.aria}
+                  className={`relative flex min-h-[44px] min-w-[52px] flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${
+                    isActive ? 'text-[#0f2444]' : 'text-slate-400'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="mobile-nav-pill"
+                      transition={SPRING_SNAPPY}
+                      className="absolute -top-1 h-1 w-6 rounded-full bg-[#1d5fd1]"
+                    />
+                  )}
+                  <Icon className="h-5 w-5" />
+                  <span className="text-[10px] font-bold">{item.label}</span>
+                </motion.button>
+              );
+            })}
 
-          <button
-            type="button"
-            onClick={() => setSection('members')}
-            aria-label="Cari Anggota"
-            className={`flex min-h-[44px] min-w-[48px] flex-col items-center justify-center gap-0.5 cursor-pointer ${
-              section === 'members' ? 'text-[#0f2444]' : 'text-slate-400'
-            }`}
-          >
-            <Search className="h-5 w-5" />
-            <span className="text-[10px] font-bold">Anggota</span>
-          </button>
+            {/* Iconic Center Elevated Floating Royal-Blue Magnetic Button */}
+            <MagneticButton
+              type="button"
+              strength={6}
+              glowColor="rgba(255,255,255,0.4)"
+              onClick={() => setSection('tree')}
+              aria-label="Buka Pohon Silsilah"
+              className="relative -mt-9 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#4793f8] to-[#1d5fd1] text-white shadow-lg shadow-blue-600/40 ring-4 ring-[#f3f7fd] cursor-pointer"
+            >
+              <GitBranch className="h-6 w-6" />
+            </MagneticButton>
 
-          {/* Iconic Center Elevated Floating Royal-Blue Button (Opens Pohon Silsilah) */}
-          <button
-            type="button"
-            onClick={() => setSection('tree')}
-            aria-label="Buka Pohon Silsilah"
-            className="relative -mt-9 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#4793f8] to-[#1d5fd1] text-white shadow-lg shadow-blue-600/40 ring-4 ring-[#f3f7fd] active:scale-95 transition-transform cursor-pointer"
-          >
-            <GitBranch className="h-6 w-6" />
-          </button>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.92 }}
+              onClick={() => setSection('arisan')}
+              aria-label="Arisan Keluarga"
+              className={`relative flex min-h-[44px] min-w-[52px] flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${
+                section === 'arisan' ? 'text-[#0f2444]' : 'text-slate-400'
+              }`}
+            >
+              {section === 'arisan' && (
+                <motion.span
+                  layoutId="mobile-nav-pill"
+                  transition={SPRING_SNAPPY}
+                  className="absolute -top-1 h-1 w-6 rounded-full bg-[#1d5fd1]"
+                />
+              )}
+              <Wallet className="h-5 w-5" />
+              <span className="text-[10px] font-bold">Arisan</span>
+            </motion.button>
 
-          <button
-            type="button"
-            onClick={() => setSection('arisan')}
-            aria-label="Arisan Keluarga"
-            className={`flex min-h-[44px] min-w-[48px] flex-col items-center justify-center gap-0.5 cursor-pointer ${
-              section === 'arisan' ? 'text-[#0f2444]' : 'text-slate-400'
-            }`}
-          >
-            <Wallet className="h-5 w-5" />
-            <span className="text-[10px] font-bold">Arisan</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setAccountOpen(true)}
-            aria-label="Profil Akun"
-            className={`flex min-h-[44px] min-w-[48px] flex-col items-center justify-center gap-0.5 cursor-pointer ${
-              accountOpen ? 'text-[#0f2444]' : 'text-slate-400'
-            }`}
-          >
-            <UserIcon className="h-5 w-5" />
-            <span className="text-[10px] font-bold">Akun</span>
-          </button>
-        </div>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.92 }}
+              onClick={() => setAccountOpen(true)}
+              aria-label="Profil Akun"
+              className={`relative flex min-h-[44px] min-w-[52px] flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${
+                accountOpen ? 'text-[#0f2444]' : 'text-slate-400'
+              }`}
+            >
+              <UserIcon className="h-5 w-5" />
+              <span className="text-[10px] font-bold">Akun</span>
+            </motion.button>
+          </div>
+        </LayoutGroup>
       </nav>
 
-      {/* Create Family Tree Modal */}
-      {createTreeOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a1933]/50 p-4 backdrop-blur-xs"
-          onClick={() => setCreateTreeOpen(false)}
-        >
-          <form
-            onSubmit={handleCreateTree}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl space-y-4"
-          >
-            <div className="flex items-center justify-between border-b border-blue-100 pb-3">
-              <h2 className="text-base font-extrabold text-[#0f2444]">Buat Pohon Keluarga Baru</h2>
-              <button
-                type="button"
-                onClick={() => setCreateTreeOpen(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-600 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Nama Keluarga / Pohon *
-              </label>
-              <input
-                required
-                value={newTreeName}
-                onChange={(e) => setNewTreeName(e.target.value)}
-                placeholder="Contoh: Keluarga Besar Wijaya"
-                className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Deskripsi</label>
-              <textarea
-                rows={3}
-                value={newTreeDesc}
-                onChange={(e) => setNewTreeDesc(e.target.value)}
-                placeholder="Asal daerah, sejarah singkat, atau catatan keluarga..."
-                className="w-full rounded-xl border border-blue-100 bg-[#f8fbff] p-3 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Pengaturan Privasi Awal
-              </label>
-              <select
-                value={newTreeVis}
-                onChange={(e) => setNewTreeVis(e.target.value as TreeVisibility)}
-                className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm"
-              >
-                <option value="private">Privat (Disarankan)</option>
-                <option value="members">Hanya Anggota Pohon</option>
-                <option value="public_limited">Publik Terbatas via Tautan</option>
-              </select>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setCreateTreeOpen(false)}
-                className="rounded-xl bg-slate-100 px-4 py-2 text-xs font-bold text-slate-700 cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="rounded-xl bg-[#1d5fd1] px-5 py-2 text-xs font-bold text-white cursor-pointer"
-              >
-                Buat Pohon
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Notifications / Recent Activity Drawer */}
-      {notifOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-end bg-[#0a1933]/45 backdrop-blur-xs sm:items-stretch"
-          onClick={() => setNotifOpen(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[82vh] w-full overflow-y-auto rounded-t-3xl bg-white p-6 shadow-2xl sm:max-h-none sm:max-w-md sm:rounded-none sm:rounded-l-3xl space-y-4"
-          >
-            <div className="flex items-center justify-between border-b border-blue-100 pb-3">
-              <h2 className="text-base font-extrabold text-[#0f2444]">Notifikasi & Aktivitas</h2>
-              <button
-                type="button"
-                onClick={() => setNotifOpen(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-600 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {recentActivity.length === 0 ? (
-              <p className="py-8 text-center text-xs text-slate-500">
-                Belum ada aktivitas terbaru.
-              </p>
-            ) : (
-              <div className="divide-y divide-blue-50">
-                {recentActivity.map((act) => (
-                  <div key={act.id} className="py-3 text-xs space-y-0.5">
-                    <p className="font-bold text-[#0f2444]">{act.summary}</p>
-                    <p className="text-slate-500">
-                      {act.actorName} · {new Date(act.createdAt).toLocaleString('id-ID')}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
+      {/* Create Family Tree Spring Modal */}
+      <SpringModal open={createTreeOpen} onClose={() => setCreateTreeOpen(false)}>
+        <form onSubmit={handleCreateTree} className="p-6 space-y-4">
+          <div className="flex items-center justify-between border-b border-blue-100 pb-3">
+            <h2 className="text-base font-extrabold text-[#0f2444]">Buat Pohon Keluarga Baru</h2>
+            <button
+              type="button"
+              onClick={() => setCreateTreeOpen(false)}
+              className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-600 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
-        </div>
-      )}
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Nama Keluarga / Pohon *
+            </label>
+            <input
+              required
+              value={newTreeName}
+              onChange={(e) => setNewTreeName(e.target.value)}
+              placeholder="Contoh: Keluarga Besar Wijaya"
+              className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Deskripsi</label>
+            <textarea
+              rows={3}
+              value={newTreeDesc}
+              onChange={(e) => setNewTreeDesc(e.target.value)}
+              placeholder="Asal daerah, sejarah singkat, atau catatan keluarga..."
+              className="w-full rounded-xl border border-blue-100 bg-[#f8fbff] p-3 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Pengaturan Privasi Awal
+            </label>
+            <select
+              value={newTreeVis}
+              onChange={(e) => setNewTreeVis(e.target.value as TreeVisibility)}
+              className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm"
+            >
+              <option value="private">Privat (Disarankan)</option>
+              <option value="members">Hanya Anggota Pohon</option>
+              <option value="public_limited">Publik Terbatas via Tautan</option>
+            </select>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setCreateTreeOpen(false)}
+              className="rounded-xl bg-slate-100 px-4 py-2 text-xs font-bold text-slate-700 cursor-pointer"
+            >
+              Batal
+            </button>
+            <MagneticButton
+              type="submit"
+              strength={4}
+              className="rounded-xl bg-[#1d5fd1] px-5 py-2 text-xs font-bold text-white cursor-pointer"
+            >
+              Buat Pohon
+            </MagneticButton>
+          </div>
+        </form>
+      </SpringModal>
 
-      {/* Account Settings Modal (FR-AUTH-05 + Sign Out) */}
-      {accountOpen && userProfile && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a1933]/50 p-4 backdrop-blur-xs"
-          onClick={() => setAccountOpen(false)}
-        >
-          <form
-            onSubmit={handleSaveAccount}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl space-y-4"
+      {/* Notifications / Recent Activity Spring Drawer */}
+      <SpringDrawer open={notifOpen} onClose={() => setNotifOpen(false)}>
+        <div className="flex items-center justify-between border-b border-blue-100 pb-3">
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-extrabold text-[#0f2444]">Notifikasi & Aktivitas</h2>
+            {recentActivity.length > 0 && <RadarPulseBeacon color="sky" size="sm" />}
+          </div>
+          <button
+            type="button"
+            onClick={() => setNotifOpen(false)}
+            className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-600 cursor-pointer"
           >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {recentActivity.length === 0 ? (
+          <p className="py-8 text-center text-xs text-slate-500">
+            Belum ada aktivitas terbaru.
+          </p>
+        ) : (
+          <div className="divide-y divide-blue-50">
+            {recentActivity.map((act) => (
+              <div key={act.id} className="py-3 text-xs space-y-0.5">
+                <p className="font-bold text-[#0f2444]">{act.summary}</p>
+                <p className="text-slate-500">
+                  {act.actorName} · {new Date(act.createdAt).toLocaleString('id-ID')}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </SpringDrawer>
+
+      {/* Account Settings Spring Modal */}
+      <SpringModal
+        open={Boolean(accountOpen && userProfile)}
+        onClose={() => setAccountOpen(false)}
+      >
+        {userProfile && (
+          <form onSubmit={handleSaveAccount} className="p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-blue-100 pb-3">
               <h2 className="text-base font-extrabold text-[#0f2444]">Pengaturan Akun</h2>
               <button
@@ -976,17 +1053,19 @@ export default function App() {
                 <LogOut className="h-4 w-4" />
                 Keluar Akun
               </button>
-              <button
+              <MagneticButton
                 type="submit"
+                strength={4}
                 disabled={savingAccount}
                 className="rounded-xl bg-[#1d5fd1] px-5 py-2.5 text-xs font-bold text-white cursor-pointer disabled:opacity-60"
               >
                 {savingAccount ? 'Menyimpan...' : 'Simpan Nama'}
-              </button>
+              </MagneticButton>
             </div>
           </form>
-        </div>
-      )}
-    </div>
+        )}
+      </SpringModal>
+      </div>
+    </MotionConfig>
   );
 }

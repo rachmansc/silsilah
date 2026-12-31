@@ -114,6 +114,7 @@
         "id": { "type": "number" },
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "familyTreeId": { "type": "number" },
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userName": { "type": "string", "maxLength": 120 },
         "userEmail": { "type": "string", "maxLength": 200 },
         "invitedEmail": { "type": "string", "maxLength": 200 },
@@ -130,6 +131,42 @@
         "joinedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "ownerUid", "familyTreeId", "role", "status", "createdAt", "updatedAt"]
+    },
+    "WorkspaceAccessDoc": {
+      "title": "WorkspaceAccessDoc",
+      "description": "Deterministic cross-user RBAC access grant keyed by {ownerUid}_{memberUid} controlling shared family tree read/edit/admin permissions.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "allowedTreeIds": { "type": "array", "description": "Bounded list (max 50) of familyTreeId numbers readable by memberUid." },
+        "editorTreeIds": { "type": "array", "description": "Bounded subset (max 50) of allowedTreeIds editable by memberUid." },
+        "adminTreeIds": { "type": "array", "description": "Bounded subset (max 50) of editorTreeIds administrable by memberUid." },
+        "sourceRequestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sourceEmailGrantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUid", "memberEmail", "memberName", "status", "allowedTreeIds", "editorTreeIds", "adminTreeIds", "createdAt", "updatedAt"]
+    },
+    "TreeEmailGrantDoc": {
+      "title": "TreeEmailGrantDoc",
+      "description": "Email-addressed family tree role grant allowing verified Google users invited or approved by email to claim deterministic WorkspaceAccess.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "familyTreeId": { "type": "number" },
+        "memberEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["admin", "editor", "viewer"] },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "familyTreeId", "memberEmail", "role", "status", "createdAt", "updatedAt"]
     },
     "AccessRequestDoc": {
       "title": "AccessRequestDoc",
@@ -339,6 +376,14 @@
     "/accessRequests/{reqId}": {
       "schema": { "$ref": "#/entities/AccessRequestDoc" },
       "description": "Cross-user family tree access requests submitted by authenticated Google users awaiting admin/owner approval."
+    },
+    "/workspaceAccess/{accessId}": {
+      "schema": { "$ref": "#/entities/WorkspaceAccessDoc" },
+      "description": "Deterministic {ownerUid}_{memberUid} RBAC grants enabling approved collaborators to access shared family trees and members."
+    },
+    "/treeEmailGrants/{grantId}": {
+      "schema": { "$ref": "#/entities/TreeEmailGrantDoc" },
+      "description": "Email-addressed family tree role grants bridging invited/approved collaborators to deterministic WorkspaceAccess."
     }
   }
 }

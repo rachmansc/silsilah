@@ -28,7 +28,21 @@ import type {
   FamilyTreeSummary,
   UserProfile,
 } from '../types/domain.ts';
+import { motion } from 'motion/react';
 import { formatRupiah, getInitials } from '../utils/kinship.ts';
+import {
+  AmbientGridBackdrop,
+  MagneticButton,
+  RadarPulseBeacon,
+  SPRING_FLUID,
+  SPRING_SNAPPY,
+  ScrambleText,
+  SpotlightCard,
+  SpringModal,
+  SpringProgressBar,
+  SpringSwitch,
+  Tilt3DCard,
+} from './motion/MotionPrimitives.tsx';
 
 export type AppSection =
   | 'dashboard'
@@ -169,9 +183,12 @@ export function DashboardHome({
 
   return (
     <div className="space-y-7 pb-6">
-      {/* Curved Royal-Blue Hero Header with Overlapping Dark-Navy Donut Progress Card */}
+      {/* Curved Royal-Blue Hero Header with Ambient Particle Grid & Overlapping 3D Deep-Navy Donut Card */}
       <section className="relative">
         <div className="relative overflow-hidden rounded-b-[34px] lg:rounded-[30px] bg-gradient-to-br from-[#1b4688] via-[#2761bc] to-[#3e85e6] px-5 pt-6 pb-20 text-white shadow-lg shadow-blue-900/10 sm:px-7">
+          {/* Interactive Ambient Particle & Architectural Grid Pulse */}
+          <AmbientGridBackdrop variant="hero" className="absolute inset-0 h-full w-full" />
+
           {/* Subtle decorative circular wave matching attached UI */}
           <div
             aria-hidden="true"
@@ -182,8 +199,8 @@ export function DashboardHome({
             className="pointer-events-none absolute right-20 -bottom-24 h-48 w-48 rounded-full bg-white/10 blur-2xl"
           />
 
-          {/* Top Bar Row: Avatar + Greeting + ON/OFF Privacy Toggle + Notification Bell */}
-          <div className="relative flex items-center justify-between gap-3">
+          {/* Top Bar Row: Avatar + Greeting + ON/OFF Spring Privacy Switch + Notification Bell */}
+          <div className="relative z-10 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3.5 min-w-0">
               {user.avatarUrl ? (
                 <img
@@ -199,7 +216,7 @@ export function DashboardHome({
               )}
               <div className="min-w-0">
                 <h1 className="truncate text-lg font-extrabold tracking-tight text-white sm:text-xl">
-                  Halo {firstName},
+                  <ScrambleText text={`Halo ${firstName},`} durationMs={440} />
                 </h1>
                 <p className="truncate text-xs font-medium text-blue-100/90">
                   {activeTree
@@ -210,69 +227,65 @@ export function DashboardHome({
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0">
-              {/* Functional ON / OFF Toggle Pill (Living Member Privacy Masking) */}
-              <button
-                type="button"
-                onClick={onTogglePrivacyMask}
+              {/* Functional ON / OFF Spring Physics Switch (Living Member Privacy Masking) */}
+              <SpringSwitch
+                checked={privacyMaskLiving}
+                onToggle={onTogglePrivacyMask}
+                layoutId="privacy-mask-switch"
                 title="Mode Privasi Anggota Masih Hidup (menyembunyikan tanggal lahir & alamat saat berbagi layar)"
-                aria-label="Aktifkan atau matikan Mode Privasi anggota hidup"
-                className="inline-flex items-center rounded-full bg-white/95 p-0.5 text-[11px] font-bold shadow-sm transition-all cursor-pointer"
-              >
-                <span
-                  className={`rounded-full px-2.5 py-1 transition-colors ${
-                    privacyMaskLiving
-                      ? 'bg-[#2a75df] text-white shadow-sm'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  ON
-                </span>
-                <span
-                  className={`rounded-full px-2.5 py-1 transition-colors ${
-                    !privacyMaskLiving
-                      ? 'bg-[#122d55] text-white shadow-sm'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  OFF
-                </span>
-              </button>
+                ariaLabel="Aktifkan atau matikan Mode Privasi anggota hidup"
+              />
 
-              {/* Notification / Activity Drawer Button */}
-              <button
+              {/* Notification / Activity Drawer Magnetic Button with Radar Pulse */}
+              <MagneticButton
                 type="button"
+                strength={5}
                 onClick={onOpenNotifications}
                 aria-label="Buka notifikasi aktivitas terbaru"
-                className="relative flex h-11 w-11 items-center justify-center rounded-2xl bg-[#102b52]/55 text-white hover:bg-[#102b52]/80 transition-colors cursor-pointer"
+                className="relative flex h-11 w-11 items-center justify-center rounded-2xl bg-[#102b52]/60 backdrop-blur-md text-white hover:bg-[#102b52]/80 transition-colors cursor-pointer"
               >
                 <Bell className="h-5 w-5" />
                 {recentActivity.length > 0 && (
-                  <span className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-[#1c488a]" />
+                  <span className="absolute right-2.5 top-2.5">
+                    <RadarPulseBeacon color="rose" size="sm" />
+                  </span>
                 )}
-              </button>
+              </MagneticButton>
             </div>
           </div>
 
-          <div className="relative mt-2.5 flex items-center justify-between text-[11px] text-blue-100/80">
-            <span>
-              Mode Privasi Anggota Hidup:{' '}
-              <strong className="text-white">
-                {privacyMaskLiving ? 'Aktif (Data Sensitif Disamarkan)' : 'Nonaktif'}
-              </strong>
+          <div className="relative z-10 mt-2.5 flex items-center justify-between text-[11px] text-blue-100/80">
+            <span className="inline-flex items-center gap-2">
+              {privacyMaskLiving && <RadarPulseBeacon color="emerald" size="sm" />}
+              <span>
+                Mode Privasi Anggota Hidup:{' '}
+                <strong className="text-white">
+                  {privacyMaskLiving ? 'Aktif (Data Sensitif Disamarkan)' : 'Nonaktif'}
+                </strong>
+              </span>
             </span>
             {activeTree && (
               <span className="hidden sm:inline font-mono-num">
-                {activeTree.generationCount} Generasi · {activeTree.livingCount} Masih Hidup
+                <ScrambleText
+                  text={`${activeTree.generationCount} Generasi · ${activeTree.livingCount} Masih Hidup`}
+                  durationMs={420}
+                  charset="digits"
+                />
               </span>
             )}
           </div>
         </div>
 
-        {/* Overlapping Deep-Navy Donut Progress Banner with Notched Sky-Blue CTA */}
+        {/* Overlapping Deep-Navy 3D Tilt Donut Progress Banner with HUD Scanline & Magnetic CTA */}
         <div className="relative -mt-14 px-4 sm:px-6">
-          <div className="relative rounded-[26px] bg-gradient-to-br from-[#0b1f3f] via-[#102c58] to-[#173f78] p-5 pb-7 text-white shadow-xl shadow-blue-950/20">
+          <Tilt3DCard
+            maxTilt={4.5}
+            enableScanline
+            glowColor="rgba(124, 192, 255, 0.24)"
+            className="rounded-[26px] bg-gradient-to-br from-[#0b1f3f] via-[#102c58] to-[#173f78] p-5 pb-7 text-white shadow-xl shadow-blue-950/25 border border-white/10"
+          >
             <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-              {/* Circular SVG Progress Donut */}
+              {/* Circular Animated Spring SVG Progress Donut */}
               <div className="flex items-center gap-5">
                 <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
                   <svg className="h-24 w-24 -rotate-90" viewBox="0 0 88 88">
@@ -284,7 +297,7 @@ export function DashboardHome({
                       stroke="rgba(226, 232, 240, 0.25)"
                       strokeWidth="10"
                     />
-                    <circle
+                    <motion.circle
                       cx="44"
                       cy="44"
                       r={radius}
@@ -293,12 +306,17 @@ export function DashboardHome({
                       strokeWidth="10"
                       strokeLinecap="round"
                       strokeDasharray={circumference}
-                      strokeDashoffset={dashOffset}
-                      className="transition-all duration-500"
+                      initial={{ strokeDashoffset: circumference }}
+                      animate={{ strokeDashoffset: dashOffset }}
+                      transition={SPRING_FLUID}
                     />
                   </svg>
                   <span className="absolute font-mono-num text-xl font-extrabold text-white">
-                    {completenessPct}%
+                    <ScrambleText
+                      text={`${completenessPct}%`}
+                      durationMs={460}
+                      charset="digits"
+                    />
                   </span>
                 </div>
 
@@ -309,42 +327,55 @@ export function DashboardHome({
                   <div className="text-lg font-extrabold tracking-tight sm:text-xl">
                     {activeTree ? (
                       <>
-                        <span className="text-emerald-400 font-mono-num">{completeMembers}</span>{' '}
+                        <span className="text-emerald-400 font-mono-num">
+                          <ScrambleText
+                            text={String(completeMembers)}
+                            durationMs={380}
+                            charset="digits"
+                          />
+                        </span>{' '}
                         <span className="text-white">dari</span>{' '}
-                        <span className="font-mono-num">{totalMembers}</span>{' '}
+                        <span className="font-mono-num">
+                          <ScrambleText
+                            text={String(totalMembers)}
+                            durationMs={380}
+                            charset="digits"
+                          />
+                        </span>{' '}
                         <span className="text-blue-200/85 font-semibold">Profil Lengkap</span>
                       </>
                     ) : (
                       <span className="text-white">Belum ada pohon keluarga</span>
                     )}
                   </div>
-                  {/* Horizontal progress bar */}
-                  <div className="h-2 w-full max-w-xs overflow-hidden rounded-full bg-white/15">
-                    <div
-                      className="h-full rounded-full bg-emerald-400 transition-all duration-500"
-                      style={{ width: `${Math.max(completenessPct, activeTree ? 8 : 0)}%` }}
-                    />
-                  </div>
+                  {/* Elastic Spring Horizontal Progress Bar */}
+                  <SpringProgressBar
+                    value={Math.max(completenessPct, activeTree ? 8 : 0)}
+                    trackClassName="h-2 w-full max-w-xs overflow-hidden rounded-full bg-white/15"
+                    fillClassName="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-300"
+                  />
                 </div>
               </div>
             </div>
 
-            {/* Notched Bottom-Right Sky-Blue CTA Pill matching "Lanjut Belajar ->" */}
+            {/* Notched Bottom-Right Sky-Blue Magnetic CTA Pill */}
             <div className="mt-4 flex justify-end sm:mt-0 sm:absolute sm:-bottom-4 sm:right-5">
               <div className="rounded-full bg-[#f3f7fd] p-1.5 shadow-sm">
-                <button
+                <MagneticButton
                   type="button"
+                  strength={6}
+                  glowColor="rgba(255,255,255,0.35)"
                   onClick={() => (activeTree ? onNavigate('tree') : onOpenCreateTree())}
-                  className="inline-flex items-center gap-3 rounded-full bg-gradient-to-r from-[#4b95f6] to-[#2367d1] pl-5 pr-2 py-2 text-sm font-bold text-white shadow-md shadow-blue-600/30 hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer"
+                  className="inline-flex items-center gap-3 rounded-full bg-gradient-to-r from-[#4b95f6] to-[#2367d1] pl-5 pr-2 py-2 text-sm font-bold text-white shadow-md shadow-blue-600/30 hover:brightness-105 transition-all cursor-pointer"
                 >
                   <span>{activeTree ? 'Buka Pohon' : 'Buat Pohon'}</span>
                   <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0b1f3f] text-white">
                     <ArrowRight className="h-4 w-4" />
                   </span>
-                </button>
+                </MagneticButton>
               </div>
             </div>
-          </div>
+          </Tilt3DCard>
         </div>
       </section>
 
@@ -399,40 +430,50 @@ export function DashboardHome({
           {menuTiles.map((tile) => {
             const Icon = tile.icon;
             return (
-              <button
+              <SpotlightCard
                 key={tile.id}
-                type="button"
-                onClick={() => onNavigate(tile.id)}
-                className={`group relative flex flex-col items-center justify-center gap-2.5 rounded-[20px] px-2 py-4 text-center transition-all active:scale-[0.97] cursor-pointer ${
+                magnetic
+                glowColor={
+                  tile.featured ? 'rgba(124, 192, 255, 0.34)' : 'rgba(29, 95, 209, 0.2)'
+                }
+                className={`rounded-[20px] ${
                   tile.featured
                     ? 'bg-gradient-to-b from-[#1a3e72] to-[#0e2447] text-white shadow-md shadow-blue-950/20'
-                    : 'bg-[#d9e8ff] text-[#0f2444] hover:bg-[#cbe0ff]'
+                    : 'bg-[#d9e8ff]/90 backdrop-blur-sm text-[#0f2444] hover:bg-[#cbe0ff]'
                 }`}
               >
-                {tile.count !== undefined && tile.count > 0 && !tile.featured && (
-                  <span className="absolute right-2.5 top-2.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#e11d48] px-1 font-mono-num text-[10px] font-bold text-white shadow-sm">
-                    {tile.count}
-                  </span>
-                )}
-                <div
-                  className={`flex h-11 w-11 items-center justify-center rounded-2xl transition-transform group-hover:scale-105 ${
-                    tile.featured
-                      ? 'bg-[#2a73e0]/40 text-[#7cc0ff]'
-                      : 'bg-gradient-to-br from-[#3b82f6] to-[#1d4ed8] text-white shadow-sm shadow-blue-600/25'
-                  }`}
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.95 }}
+                  transition={SPRING_SNAPPY}
+                  onClick={() => onNavigate(tile.id)}
+                  className="group relative flex h-full w-full flex-col items-center justify-center gap-2.5 px-2 py-4 text-center cursor-pointer"
                 >
-                  <Icon className="h-5 w-5" />
-                </div>
-                <span className="text-[11px] font-bold leading-tight sm:text-xs">
-                  {tile.label}
-                </span>
-              </button>
+                  {tile.count !== undefined && tile.count > 0 && !tile.featured && (
+                    <span className="absolute right-2.5 top-2.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#e11d48] px-1 font-mono-num text-[10px] font-bold text-white shadow-sm">
+                      {tile.count}
+                    </span>
+                  )}
+                  <div
+                    className={`flex h-11 w-11 items-center justify-center rounded-2xl transition-transform duration-200 group-hover:scale-110 ${
+                      tile.featured
+                        ? 'bg-[#2a73e0]/40 text-[#7cc0ff]'
+                        : 'bg-gradient-to-br from-[#3b82f6] to-[#1d4ed8] text-white shadow-sm shadow-blue-600/25'
+                    }`}
+                  >
+                    <Icon className="h-5 w-5" />
+                  </div>
+                  <span className="text-[11px] font-bold leading-tight sm:text-xs">
+                    {tile.label}
+                  </span>
+                </motion.button>
+              </SpotlightCard>
             );
           })}
         </div>
       </section>
 
-      {/* Horizontal Gradient Showcase Cards ("Pohon & Arisan Keluarga" echoing "Kategori Kelas") */}
+      {/* Horizontal 3D Tilt Gradient Showcase Cards ("Pohon & Arisan Keluarga") */}
       <section className="px-4 sm:px-6 space-y-3.5">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-extrabold tracking-tight text-[#0f2444]">
@@ -455,78 +496,83 @@ export function DashboardHome({
                 : 0;
             const isSelected = activeTree?.id === tree.id;
             return (
-              <button
-                key={`tree-${tree.id}`}
-                type="button"
-                onClick={() => {
-                  onSelectTree(tree.id);
-                  onNavigate('tree');
-                }}
-                className={`relative min-w-[215px] flex-1 overflow-hidden rounded-[22px] p-4 text-left text-white transition-all hover:brightness-105 active:scale-[0.98] cursor-pointer ${
-                  isSelected
-                    ? 'bg-gradient-to-br from-[#0c2142] via-[#133568] to-[#1e5094] ring-2 ring-[#3b82f6]'
-                    : 'bg-gradient-to-br from-[#122e59] via-[#1c4b91] to-[#2a6dd4]'
-                }`}
-              >
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full bg-white/10 blur-xl"
-                />
-                <div className="flex items-start justify-between gap-2">
-                  <p className="truncate text-base font-extrabold">{tree.name}</p>
-                  {tree.visibility === 'private' && (
-                    <Lock className="h-4 w-4 shrink-0 text-amber-300" />
-                  )}
-                </div>
-                <p className="mt-0.5 text-xs text-blue-100/90 font-mono-num">
-                  {tree.memberCount} Anggota · {tree.generationCount} Generasi
-                </p>
-                <div className="mt-5 flex items-center gap-2.5">
-                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/20">
-                    <div
-                      className="h-full rounded-full bg-emerald-400"
-                      style={{ width: `${Math.max(pct, 10)}%` }}
-                    />
+              <div key={`tree-${tree.id}`} className="min-w-[220px] flex-1">
+                <Tilt3DCard
+                  maxTilt={6}
+                  enableScanline={isSelected}
+                  glowColor="rgba(125, 211, 252, 0.25)"
+                  onClick={() => {
+                    onSelectTree(tree.id);
+                    onNavigate('tree');
+                  }}
+                  className={`relative h-full overflow-hidden rounded-[22px] p-4 text-left text-white cursor-pointer ${
+                    isSelected
+                      ? 'bg-gradient-to-br from-[#0c2142] via-[#133568] to-[#1e5094] ring-2 ring-[#3b82f6] shadow-lg shadow-blue-950/20'
+                      : 'bg-gradient-to-br from-[#122e59] via-[#1c4b91] to-[#2a6dd4] shadow-md shadow-blue-900/10'
+                  }`}
+                >
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full bg-white/10 blur-xl"
+                  />
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="truncate text-base font-extrabold">{tree.name}</p>
+                    {tree.visibility === 'private' && (
+                      <Lock className="h-4 w-4 shrink-0 text-amber-300" />
+                    )}
                   </div>
-                  <span className="font-mono-num text-xs font-bold text-white">{pct}%</span>
-                </div>
-              </button>
+                  <p className="mt-0.5 text-xs text-blue-100/90 font-mono-num">
+                    {tree.memberCount} Anggota · {tree.generationCount} Generasi
+                  </p>
+                  <div className="mt-5 flex items-center gap-2.5">
+                    <SpringProgressBar
+                      value={Math.max(pct, 10)}
+                      trackClassName="h-1.5 flex-1 overflow-hidden rounded-full bg-white/20"
+                      fillClassName="h-full rounded-full bg-emerald-400"
+                    />
+                    <span className="font-mono-num text-xs font-bold text-white">
+                      <ScrambleText text={`${pct}%`} durationMs={380} charset="digits" />
+                    </span>
+                  </div>
+                </Tilt3DCard>
+              </div>
             );
           })}
 
           {arisanGroups.map((group) => (
-            <button
-              key={`arisan-${group.id}`}
-              type="button"
-              onClick={() => {
-                onSelectArisan(group.id);
-                onNavigate('arisan');
-              }}
-              className="relative min-w-[215px] flex-1 overflow-hidden rounded-[22px] bg-gradient-to-br from-[#12428c] via-[#1b5cc4] to-[#2f7ef0] p-4 text-left text-white transition-all hover:brightness-105 active:scale-[0.98] cursor-pointer"
-            >
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute -right-6 -bottom-6 h-24 w-24 rounded-full bg-emerald-300/15 blur-xl"
-              />
-              <div className="flex items-start justify-between gap-2">
-                <p className="truncate text-base font-extrabold">{group.name}</p>
-                <Wallet className="h-4 w-4 shrink-0 text-emerald-300" />
-              </div>
-              <p className="mt-0.5 text-xs text-blue-100/90 font-mono-num">
-                {group.participantCount} Peserta · Kas {formatRupiah(group.cashBalance)}
-              </p>
-              <div className="mt-5 flex items-center gap-2.5">
-                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/20">
-                  <div
-                    className="h-full rounded-full bg-emerald-300"
-                    style={{ width: `${Math.max(group.paidRate, 10)}%` }}
-                  />
+            <div key={`arisan-${group.id}`} className="min-w-[220px] flex-1">
+              <Tilt3DCard
+                maxTilt={6}
+                glowColor="rgba(110, 231, 183, 0.24)"
+                onClick={() => {
+                  onSelectArisan(group.id);
+                  onNavigate('arisan');
+                }}
+                className="relative h-full overflow-hidden rounded-[22px] bg-gradient-to-br from-[#12428c] via-[#1b5cc4] to-[#2f7ef0] p-4 text-left text-white shadow-md shadow-blue-900/10 cursor-pointer"
+              >
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -right-6 -bottom-6 h-24 w-24 rounded-full bg-emerald-300/15 blur-xl"
+                />
+                <div className="flex items-start justify-between gap-2">
+                  <p className="truncate text-base font-extrabold">{group.name}</p>
+                  <Wallet className="h-4 w-4 shrink-0 text-emerald-300" />
                 </div>
-                <span className="font-mono-num text-xs font-bold text-white">
-                  {group.paidRate}%
-                </span>
-              </div>
-            </button>
+                <p className="mt-0.5 text-xs text-blue-100/90 font-mono-num">
+                  {group.participantCount} Peserta · Kas {formatRupiah(group.cashBalance)}
+                </p>
+                <div className="mt-5 flex items-center gap-2.5">
+                  <SpringProgressBar
+                    value={Math.max(group.paidRate, 10)}
+                    trackClassName="h-1.5 flex-1 overflow-hidden rounded-full bg-white/20"
+                    fillClassName="h-full rounded-full bg-emerald-300"
+                  />
+                  <span className="font-mono-num text-xs font-bold text-white">
+                    <ScrambleText text={`${group.paidRate}%`} durationMs={380} charset="digits" />
+                  </span>
+                </div>
+              </Tilt3DCard>
+            </div>
           ))}
         </div>
       </section>
@@ -754,129 +800,126 @@ export function DashboardHome({
         </div>
 
         {recentActivity.length === 0 ? (
-          <div className="rounded-2xl bg-white p-5 border border-blue-100 text-sm text-slate-500">
+          <div className="rounded-2xl bg-white/90 backdrop-blur-sm p-5 border border-blue-100 text-sm text-slate-500">
             Belum ada aktivitas tercatat. Tambahkan anggota keluarga atau buat kelompok arisan untuk
             mulai mencatat riwayat.
           </div>
         ) : (
           <div className="space-y-2.5">
             {recentActivity.slice(0, 5).map((item) => (
-              <div
+              <SpotlightCard
                 key={item.id}
-                className="flex items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3.5 border border-blue-100/90 shadow-xs"
+                glowColor="rgba(59, 130, 246, 0.14)"
+                className="rounded-2xl bg-white/90 backdrop-blur-sm border border-blue-100/90 shadow-xs"
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#e4efff] text-[#1c57b8]">
-                    <Clock className="h-5 w-5" />
+                <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#e4efff] text-[#1c57b8]">
+                      <Clock className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-[#0f2444]">{item.summary}</p>
+                      <p className="truncate text-xs text-slate-500">
+                        Oleh {item.actorName} · {item.entityType.replace('_', ' ')}
+                      </p>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-[#0f2444]">{item.summary}</p>
-                    <p className="truncate text-xs text-slate-500">
-                      Oleh {item.actorName} · {item.entityType.replace('_', ' ')}
-                    </p>
-                  </div>
+                  <span className="shrink-0 text-xs font-semibold text-[#1d5fd1]">
+                    {formatRelativeTime(item.createdAt)}
+                  </span>
                 </div>
-                <span className="shrink-0 text-xs font-semibold text-[#1d5fd1]">
-                  {formatRelativeTime(item.createdAt)}
-                </span>
-              </div>
+              </SpotlightCard>
             ))}
           </div>
         )}
       </section>
 
-      {/* Quick Gallery Highlight Picker Modal */}
-      {pickerOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a1933]/55 p-4 backdrop-blur-xs"
-          onClick={() => setPickerOpen(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl space-y-4"
-          >
-            <div className="flex items-center justify-between border-b border-blue-100 pb-3">
-              <div>
-                <h3 className="text-base font-extrabold text-[#0f2444]">Pilih Foto Highlight</h3>
-                <p className="text-xs text-slate-500">
-                  Ketuk foto dari galeri untuk ditampilkan di slide highlight beranda.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPickerOpen(false)}
-                aria-label="Tutup pemilih foto highlight"
-                className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-600 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
+      {/* Quick Gallery Highlight Picker Spring Modal */}
+      <SpringModal open={pickerOpen} onClose={() => setPickerOpen(false)} maxWidthClass="max-w-lg">
+        <div className="max-h-[85vh] overflow-y-auto p-6 space-y-4">
+          <div className="flex items-center justify-between border-b border-blue-100 pb-3">
+            <div>
+              <h3 className="text-base font-extrabold text-[#0f2444]">Pilih Foto Highlight</h3>
+              <p className="text-xs text-slate-500">
+                Ketuk foto dari galeri untuk ditampilkan di slide highlight beranda.
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => setPickerOpen(false)}
+              aria-label="Tutup pemilih foto highlight"
+              className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-600 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              {galleryPhotos.map((photo) => {
-                const selected = photo.isHighlighted;
-                const busy = togglingPhotoId === photo.id;
-                return (
-                  <button
-                    key={photo.id}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => handleToggleHighlightPhoto(photo)}
-                    className={`group relative overflow-hidden rounded-2xl border-2 text-left transition-all cursor-pointer disabled:opacity-60 ${
-                      selected
-                        ? 'border-[#1d5fd1] ring-2 ring-blue-200'
-                        : 'border-blue-100 hover:border-blue-300'
-                    }`}
-                  >
-                    <div className="relative aspect-[16/10] w-full bg-[#e6f0ff]">
-                      <img
-                        src={photo.mediaUrl}
-                        alt={photo.title}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover"
-                      />
-                      <span
-                        className={`absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full shadow-sm transition-colors ${
-                          selected ? 'bg-[#1d5fd1] text-white' : 'bg-white/90 text-slate-400'
-                        }`}
-                      >
-                        {selected ? <Check className="h-4 w-4" /> : <Star className="h-3.5 w-3.5" />}
-                      </span>
-                    </div>
-                    <div className="p-2.5 bg-white">
-                      <p className="truncate text-xs font-bold text-[#0f2444]">{photo.title}</p>
-                      <p className="truncate text-[11px] text-slate-500">
-                        {selected ? 'Tampil di slide' : 'Ketuk untuk pilih'}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+          <div className="grid grid-cols-2 gap-3">
+            {galleryPhotos.map((photo) => {
+              const selected = photo.isHighlighted;
+              const busy = togglingPhotoId === photo.id;
+              return (
+                <motion.button
+                  key={photo.id}
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  disabled={busy}
+                  onClick={() => handleToggleHighlightPhoto(photo)}
+                  className={`group relative overflow-hidden rounded-2xl border-2 text-left transition-all cursor-pointer disabled:opacity-60 ${
+                    selected
+                      ? 'border-[#1d5fd1] ring-2 ring-blue-200'
+                      : 'border-blue-100 hover:border-blue-300'
+                  }`}
+                >
+                  <div className="relative aspect-[16/10] w-full bg-[#e6f0ff]">
+                    <img
+                      src={photo.mediaUrl}
+                      alt={photo.title}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                    <span
+                      className={`absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full shadow-sm transition-colors ${
+                        selected ? 'bg-[#1d5fd1] text-white' : 'bg-white/90 text-slate-400'
+                      }`}
+                    >
+                      {selected ? <Check className="h-4 w-4" /> : <Star className="h-3.5 w-3.5" />}
+                    </span>
+                  </div>
+                  <div className="p-2.5 bg-white">
+                    <p className="truncate text-xs font-bold text-[#0f2444]">{photo.title}</p>
+                    <p className="truncate text-[11px] text-slate-500">
+                      {selected ? 'Tampil di slide' : 'Ketuk untuk pilih'}
+                    </p>
+                  </div>
+                </motion.button>
+              );
+            })}
+          </div>
 
-            <div className="flex items-center justify-between border-t border-blue-100 pt-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setPickerOpen(false);
-                  onNavigate('stories');
-                }}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1d5fd1] hover:underline cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Unggah Foto Baru
-              </button>
-              <button
-                type="button"
-                onClick={() => setPickerOpen(false)}
-                className="rounded-xl bg-[#1d5fd1] px-5 py-2 text-xs font-bold text-white hover:bg-[#174eb0] cursor-pointer"
-              >
-                Selesai
-              </button>
-            </div>
+          <div className="flex items-center justify-between border-t border-blue-100 pt-3">
+            <button
+              type="button"
+              onClick={() => {
+                setPickerOpen(false);
+                onNavigate('stories');
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1d5fd1] hover:underline cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Unggah Foto Baru
+            </button>
+            <MagneticButton
+              type="button"
+              strength={4}
+              onClick={() => setPickerOpen(false)}
+              className="rounded-xl bg-[#1d5fd1] px-5 py-2 text-xs font-bold text-white hover:bg-[#174eb0] cursor-pointer"
+            >
+              Selesai
+            </MagneticButton>
           </div>
         </div>
-      )}
+      </SpringModal>
     </div>
   );
 }

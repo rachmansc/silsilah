@@ -23,7 +23,9 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
     }
 
     function isValidId(id) {
@@ -50,6 +52,10 @@ service cloud.firestore {
       return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
     }
 
+    function isOptValidId(data, field) {
+      return !(field in data) || isValidId(data[field]);
+    }
+
     function isOptNum(data, field) {
       return !(field in data) || isNum(data[field]);
     }
@@ -66,8 +72,132 @@ service cloud.firestore {
       return request.query.limit != null && request.query.limit <= 500;
     }
 
+    function isValidTreeIdList(arr) {
+      return arr is list
+        && arr.size() <= 50
+        && (arr.size() == 0 || (isNum(arr[0]) && arr[0] > 0));
+    }
+
     // -------------------------------------------------------------------------
-    // Standalone Blueprint Schema Validators (13 Entities)
+    // Request-Constant Cross-User RBAC Helpers (Master Gate via /workspaceAccess)
+    // -------------------------------------------------------------------------
+    function workspaceAccessPath(ownerUid) {
+      return /databases/$(database)/documents/workspaceAccess/$(ownerUid + '_' + request.auth.uid);
+    }
+
+    function hasTreeReadAccess(ownerUid, treeId) {
+      return isVerifiedUser()
+        && isNum(treeId)
+        && exists(workspaceAccessPath(ownerUid))
+        && get(workspaceAccessPath(ownerUid)).data.ownerUid == ownerUid
+        && get(workspaceAccessPath(ownerUid)).data.memberUid == request.auth.uid
+        && get(workspaceAccessPath(ownerUid)).data.status == 'active'
+        && treeId in get(workspaceAccessPath(ownerUid)).data.allowedTreeIds;
+    }
+
+    function hasTreeEditorAccess(ownerUid, treeId) {
+      return isVerifiedUser()
+        && isNum(treeId)
+        && exists(workspaceAccessPath(ownerUid))
+        && get(workspaceAccessPath(ownerUid)).data.ownerUid == ownerUid
+        && get(workspaceAccessPath(ownerUid)).data.memberUid == request.auth.uid
+        && get(workspaceAccessPath(ownerUid)).data.status == 'active'
+        && treeId in get(workspaceAccessPath(ownerUid)).data.allowedTreeIds
+        && treeId in get(workspaceAccessPath(ownerUid)).data.editorTreeIds;
+    }
+
+    function hasTreeAdminAccess(ownerUid, treeId) {
+      return isVerifiedUser()
+        && isNum(treeId)
+        && exists(workspaceAccessPath(ownerUid))
+        && get(workspaceAccessPath(ownerUid)).data.ownerUid == ownerUid
+        && get(workspaceAccessPath(ownerUid)).data.memberUid == request.auth.uid
+        && get(workspaceAccessPath(ownerUid)).data.status == 'active'
+        && treeId in get(workspaceAccessPath(ownerUid)).data.allowedTreeIds
+        && treeId in get(workspaceAccessPath(ownerUid)).data.adminTreeIds;
+    }
+
+    function matchesSingleTreeRole(data, treeId, role) {
+      return data.allowedTreeIds == [treeId]
+        && (
+          (role == 'admin' && data.editorTreeIds == [treeId] && data.adminTreeIds == [treeId]) ||
+          (role == 'editor' && data.editorTreeIds == [treeId] && data.adminTreeIds == []) ||
+          (role == 'viewer' && data.editorTreeIds == [] && data.adminTreeIds == [])
+        );
+    }
+
+    function isValidSelfClaimFromRequest(data) {
+      return ('sourceRequestId' in data)
+        && !('sourceEmailGrantId' in data)
+        && isValidId(data.sourceRequestId)
+        && exists(/databases/$(database)/documents/accessRequests/$(data.sourceRequestId))
+        && get(/databases/$(database)/documents/accessRequests/$(data.sourceRequestId)).data.status == 'approved'
+        && get(/databases/$(database)/documents/accessRequests/$(data.sourceRequestId)).data.requesterUid == request.auth.uid
+        && get(/databases/$(database)/documents/accessRequests/$(data.sourceRequestId)).data.targetOwnerUid == data.ownerUid
+        && matchesSingleTreeRole(
+          data,
+          get(/databases/$(database)/documents/accessRequests/$(data.sourceRequestId)).data.familyTreeId,
+          ('approvedRole' in get(/databases/$(database)/documents/accessRequests/$(data.sourceRequestId)).data)
+            ? get(/databases/$(database)/documents/accessRequests/$(data.sourceRequestId)).data.approvedRole
+            : get(/databases/$(database)/documents/accessRequests/$(data.sourceRequestId)).data.requestedRole
+        );
+    }
+
+    function isValidSelfClaimCreateFromEmailGrant(data) {
+      return ('sourceEmailGrantId' in data)
+        && !('sourceRequestId' in data)
+        && isValidId(data.sourceEmailGrantId)
+        && exists(/databases/$(database)/documents/treeEmailGrants/$(data.sourceEmailGrantId))
+        && get(/databases/$(database)/documents/treeEmailGrants/$(data.sourceEmailGrantId)).data.status == 'active'
+        && get(/databases/$(database)/documents/treeEmailGrants/$(data.sourceEmailGrantId)).data.ownerUid == data.ownerUid
+        && get(/databases/$(database)/documents/treeEmailGrants/$(data.sourceEmailGrantId)).data.memberEmail == request.auth.token.email.lower()
+        && matchesSingleTreeRole(
+          data,
+          get(/databases/$(database)/documents/treeEmailGrants/$(data.sourceEmailGrantId)).data.familyTreeId,
+          get(/databases/$(database)/documents/treeEmailGrants/$(data.sourceEmailGrantId)).data.role
+        );
+    }
+
+    function isValidIncrementalRoleUpdate(nextData, prevData, treeId, role) {
+      return nextData.allowedTreeIds.hasAll(prevData.allowedTreeIds)
+        && nextData.allowedTreeIds.removeAll(prevData.allowedTreeIds).hasOnly([treeId])
+        && treeId in nextData.allowedTreeIds
+        && (
+          (role == 'admin'
+            && nextData.editorTreeIds.hasAll(prevData.editorTreeIds)
+            && nextData.editorTreeIds.removeAll(prevData.editorTreeIds).hasOnly([treeId])
+            && treeId in nextData.editorTreeIds
+            && nextData.adminTreeIds.hasAll(prevData.adminTreeIds)
+            && nextData.adminTreeIds.removeAll(prevData.adminTreeIds).hasOnly([treeId])
+            && treeId in nextData.adminTreeIds) ||
+          (role == 'editor'
+            && nextData.editorTreeIds.hasAll(prevData.editorTreeIds)
+            && nextData.editorTreeIds.removeAll(prevData.editorTreeIds).hasOnly([treeId])
+            && treeId in nextData.editorTreeIds
+            && nextData.adminTreeIds == prevData.adminTreeIds) ||
+          (role == 'viewer'
+            && nextData.editorTreeIds == prevData.editorTreeIds
+            && nextData.adminTreeIds == prevData.adminTreeIds)
+        );
+    }
+
+    function isValidSelfClaimUpdateFromEmailGrant(nextData, prevData) {
+      return ('sourceEmailGrantId' in nextData)
+        && isValidId(nextData.sourceEmailGrantId)
+        && exists(/databases/$(database)/documents/treeEmailGrants/$(nextData.sourceEmailGrantId))
+        && get(/databases/$(database)/documents/treeEmailGrants/$(nextData.sourceEmailGrantId)).data.status == 'active'
+        && get(/databases/$(database)/documents/treeEmailGrants/$(nextData.sourceEmailGrantId)).data.ownerUid == prevData.ownerUid
+        && get(/databases/$(database)/documents/treeEmailGrants/$(nextData.sourceEmailGrantId)).data.memberEmail == request.auth.token.email.lower()
+        && isValidIncrementalRoleUpdate(
+          nextData,
+          prevData,
+          get(/databases/$(database)/documents/treeEmailGrants/$(nextData.sourceEmailGrantId)).data.familyTreeId,
+          get(/databases/$(database)/documents/treeEmailGrants/$(nextData.sourceEmailGrantId)).data.role
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // Standalone Blueprint Schema Validators (15 Entities)
     // -------------------------------------------------------------------------
     function isValidUserDoc(data, uid) {
       return data.keys().hasAll(['uid', 'name', 'email', 'createdAt', 'updatedAt'])
@@ -186,7 +316,7 @@ service cloud.firestore {
     function isValidTreeCollaboratorDoc(data, uid) {
       return data.keys().hasAll(['id', 'ownerUid', 'familyTreeId', 'role', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'id', 'ownerUid', 'familyTreeId', 'userName', 'userEmail', 'invitedEmail',
+          'id', 'ownerUid', 'familyTreeId', 'memberUid', 'userName', 'userEmail', 'invitedEmail',
           'role', 'requestedRole', 'status', 'inviteToken', 'requestNote',
           'reviewedBy', 'reviewedAt', 'reviewNote', 'createdAt', 'updatedAt', 'joinedAt'
         ])
@@ -194,6 +324,7 @@ service cloud.firestore {
         && data.ownerUid == uid
         && isValidId(data.ownerUid)
         && isNum(data.familyTreeId) && data.familyTreeId > 0
+        && isOptValidId(data, 'memberUid')
         && isOptStr(data, 'userName', 120)
         && isOptStr(data, 'userEmail', 200)
         && isOptStr(data, 'invitedEmail', 200)
@@ -206,6 +337,56 @@ service cloud.firestore {
         && isOptStr(data, 'reviewedAt', 64)
         && isOptStr(data, 'reviewNote', 300)
         && isOptStr(data, 'joinedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceAccessDoc(data, accessId) {
+      return data.keys().hasAll([
+          'ownerUid', 'memberUid', 'memberEmail', 'memberName', 'status',
+          'allowedTreeIds', 'editorTreeIds', 'adminTreeIds', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'memberUid', 'memberEmail', 'memberName', 'status',
+          'allowedTreeIds', 'editorTreeIds', 'adminTreeIds',
+          'sourceRequestId', 'sourceEmailGrantId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && isValidId(data.memberUid)
+        && data.ownerUid != data.memberUid
+        && accessId == data.ownerUid + '_' + data.memberUid
+        && data.memberEmail is string
+        && data.memberEmail.size() >= 3
+        && data.memberEmail.size() <= 200
+        && isNonEmptyStr(data.memberName, 120)
+        && data.status in ['active', 'revoked']
+        && isValidTreeIdList(data.allowedTreeIds)
+        && isValidTreeIdList(data.editorTreeIds)
+        && isValidTreeIdList(data.adminTreeIds)
+        && data.allowedTreeIds.hasAll(data.editorTreeIds)
+        && data.editorTreeIds.hasAll(data.adminTreeIds)
+        && (data.status == 'active' || (data.allowedTreeIds.size() == 0 && data.editorTreeIds.size() == 0 && data.adminTreeIds.size() == 0))
+        && isOptValidId(data, 'sourceRequestId')
+        && isOptValidId(data, 'sourceEmailGrantId')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTreeEmailGrantDoc(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'familyTreeId', 'memberEmail', 'role', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'familyTreeId', 'memberEmail', 'role', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isNum(data.id) && data.id > 0
+        && isValidId(data.ownerUid)
+        && isNum(data.familyTreeId) && data.familyTreeId > 0
+        && data.memberEmail is string
+        && data.memberEmail.size() >= 3
+        && data.memberEmail.size() <= 200
+        && data.role in ['admin', 'editor', 'viewer']
+        && data.status in ['active', 'revoked']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -401,12 +582,125 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
+    // Cross-User Workspace RBAC Grants (/workspaceAccess/{ownerUid}_{memberUid})
+    // -------------------------------------------------------------------------
+    match /workspaceAccess/{accessId} {
+      allow get: if isValidId(accessId)
+        && isVerifiedUser()
+        && (existing().ownerUid == request.auth.uid || existing().memberUid == request.auth.uid);
+      allow list: if isVerifiedUser()
+        && isBoundedQuery()
+        && (existing().ownerUid == request.auth.uid || existing().memberUid == request.auth.uid);
+      allow create: if isValidId(accessId)
+        && isVerifiedUser()
+        && isValidWorkspaceAccessDoc(incoming(), accessId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Owner directly provisions collaborator workspace access
+          (
+            incoming().ownerUid == request.auth.uid
+            && !('sourceRequestId' in incoming())
+            && !('sourceEmailGrantId' in incoming())
+            && parentUserExists(request.auth.uid)
+          ) ||
+          // Tier 2: Verified collaborator claims an already-approved accessRequest or active email grant
+          (
+            incoming().memberUid == request.auth.uid
+            && incoming().memberEmail == request.auth.token.email.lower()
+            && incoming().status == 'active'
+            && parentUserExists(request.auth.uid)
+            && (
+              isValidSelfClaimFromRequest(incoming()) ||
+              isValidSelfClaimCreateFromEmailGrant(incoming())
+            )
+          )
+        );
+      allow update: if isValidId(accessId)
+        && isVerifiedUser()
+        && isValidWorkspaceAccessDoc(incoming(), accessId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().memberUid == existing().memberUid
+        && incoming().memberEmail == existing().memberEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Owner grants, upgrades, downgrades, or revokes tree roles
+          (
+            existing().ownerUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'memberName', 'status', 'allowedTreeIds', 'editorTreeIds', 'adminTreeIds', 'updatedAt'
+            ])
+          ) ||
+          // Action 2: Verified collaborator claims an active treeEmailGrant for a tree
+          (
+            existing().memberUid == request.auth.uid
+            && incoming().status == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'memberName', 'status', 'allowedTreeIds', 'editorTreeIds', 'adminTreeIds',
+              'sourceEmailGrantId', 'updatedAt'
+            ])
+            && isValidSelfClaimUpdateFromEmailGrant(incoming(), existing())
+          )
+        );
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Email-Addressed Family Tree Role Grants (/treeEmailGrants/{grantId})
+    // -------------------------------------------------------------------------
+    match /treeEmailGrants/{grantId} {
+      allow get: if isValidId(grantId)
+        && isVerifiedUser()
+        && (
+          existing().ownerUid == request.auth.uid ||
+          existing().memberEmail == request.auth.token.email.lower() ||
+          hasTreeAdminAccess(existing().ownerUid, existing().familyTreeId)
+        );
+      allow list: if isVerifiedUser()
+        && isBoundedQuery()
+        && (
+          existing().ownerUid == request.auth.uid ||
+          existing().memberEmail == request.auth.token.email.lower()
+        );
+      allow create: if isValidId(grantId)
+        && isVerifiedUser()
+        && isValidTreeEmailGrantDoc(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && parentUserExists(incoming().ownerUid)
+        && (
+          incoming().ownerUid == request.auth.uid ||
+          hasTreeAdminAccess(incoming().ownerUid, incoming().familyTreeId)
+        );
+      allow update: if isValidId(grantId)
+        && isVerifiedUser()
+        && isValidTreeEmailGrantDoc(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().familyTreeId == existing().familyTreeId
+        && incoming().memberEmail == existing().memberEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'updatedAt'])
+        && (
+          existing().ownerUid == request.auth.uid ||
+          hasTreeAdminAccess(existing().ownerUid, existing().familyTreeId)
+        );
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
     // Cross-User Family Tree Access Requests (Admin Approval Queue)
     // -------------------------------------------------------------------------
     match /accessRequests/{reqId} {
       allow get: if isValidId(reqId)
         && isVerifiedUser()
-        && (existing().targetOwnerUid == request.auth.uid || existing().requesterUid == request.auth.uid);
+        && (
+          existing().targetOwnerUid == request.auth.uid ||
+          existing().requesterUid == request.auth.uid ||
+          hasTreeAdminAccess(existing().targetOwnerUid, existing().familyTreeId)
+        );
       allow list: if isVerifiedUser()
         && isBoundedQuery()
         && (existing().targetOwnerUid == request.auth.uid || existing().requesterUid == request.auth.uid);
@@ -426,7 +720,10 @@ service cloud.firestore {
       allow update: if isValidId(reqId)
         && isVerifiedUser()
         && isValidAccessRequestDoc(incoming())
-        && existing().targetOwnerUid == request.auth.uid
+        && (
+          existing().targetOwnerUid == request.auth.uid ||
+          hasTreeAdminAccess(existing().targetOwnerUid, existing().familyTreeId)
+        )
         && existing().status == 'pending_approval'
         && incoming().status in ['approved', 'rejected']
         && incoming().id == existing().id
@@ -466,42 +763,66 @@ service cloud.firestore {
       allow delete: if false;
 
       match /trees/{treeId} {
-        allow get: if isValidId(uid) && isValidId(treeId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
+        allow get: if isValidId(uid) && isValidId(treeId) && (
+          (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+          hasTreeReadAccess(uid, existing().id)
+        );
         allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
         allow create: if isValidId(uid) && isValidId(treeId)
           && isVerifiedOwner(uid)
-          && parentUserExists(uid)
           && isValidFamilyTreeDoc(incoming(), uid)
           && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
+          && incoming().updatedAt == request.time
+          && parentUserExists(uid);
         allow update: if isValidId(uid) && isValidId(treeId)
-          && isVerifiedOwner(uid)
-          && parentUserExists(uid)
-          && existing().ownerUid == request.auth.uid
+          && isVerifiedUser()
           && isValidFamilyTreeDoc(incoming(), uid)
           && incoming().id == existing().id
           && incoming().ownerUid == existing().ownerUid
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'description', 'visibility', 'shareToken', 'shareExpiresAt', 'archivedAt', 'updatedAt'
-          ]);
+          && parentUserExists(uid)
+          && (
+            // Tier 1 (Owner): Can update settings and archive the tree
+            (
+              isVerifiedOwner(uid)
+              && existing().ownerUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'description', 'visibility', 'shareToken', 'shareExpiresAt', 'archivedAt', 'updatedAt'
+              ])
+            ) ||
+            // Tier 2 (Tree Admin): Can update tree settings & privacy, but cannot archive the tree
+            (
+              hasTreeAdminAccess(uid, existing().id)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'description', 'visibility', 'shareToken', 'shareExpiresAt', 'updatedAt'
+              ])
+            )
+          );
         allow delete: if false;
       }
 
       match /members/{memberId} {
-        allow get: if isValidId(uid) && isValidId(memberId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
-        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        allow get: if isValidId(uid) && isValidId(memberId) && (
+          (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+          hasTreeReadAccess(uid, existing().familyTreeId)
+        );
+        allow list: if isValidId(uid) && isBoundedQuery() && (
+          (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+          hasTreeReadAccess(uid, existing().familyTreeId)
+        );
         allow create: if isValidId(uid) && isValidId(memberId)
-          && isVerifiedOwner(uid)
-          && parentUserExists(uid)
+          && isVerifiedUser()
           && isValidFamilyMemberDoc(incoming(), uid)
           && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isValidId(uid) && isValidId(memberId)
-          && isVerifiedOwner(uid)
+          && incoming().updatedAt == request.time
           && parentUserExists(uid)
-          && existing().ownerUid == request.auth.uid
+          && (
+            isVerifiedOwner(uid) ||
+            hasTreeEditorAccess(uid, incoming().familyTreeId)
+          );
+        allow update: if isValidId(uid) && isValidId(memberId)
+          && isVerifiedUser()
           && isValidFamilyMemberDoc(incoming(), uid)
           && incoming().id == existing().id
           && incoming().ownerUid == existing().ownerUid
@@ -513,38 +834,64 @@ service cloud.firestore {
             'deathDate', 'deathDateIsEstimated', 'isLiving', 'birthPlace', 'residence',
             'occupation', 'education', 'biography', 'profilePhotoUrl', 'privacyLevel',
             'dataStatus', 'branchName', 'notes', 'archivedAt', 'updatedAt'
-          ]);
+          ])
+          && parentUserExists(uid)
+          && (
+            (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+            hasTreeEditorAccess(uid, existing().familyTreeId)
+          );
         allow delete: if false;
       }
 
       match /relationships/{relId} {
-        allow get: if isValidId(uid) && isValidId(relId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
-        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        allow get: if isValidId(uid) && isValidId(relId) && (
+          (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+          hasTreeReadAccess(uid, existing().familyTreeId)
+        );
+        allow list: if isValidId(uid) && isBoundedQuery() && (
+          (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+          hasTreeReadAccess(uid, existing().familyTreeId)
+        );
         allow create: if isValidId(uid) && isValidId(relId)
-          && isVerifiedOwner(uid)
-          && parentUserExists(uid)
+          && isVerifiedUser()
           && isValidFamilyRelationshipDoc(incoming(), uid)
-          && incoming().createdAt == request.time;
+          && incoming().createdAt == request.time
+          && parentUserExists(uid)
+          && (
+            isVerifiedOwner(uid) ||
+            hasTreeEditorAccess(uid, incoming().familyTreeId)
+          );
         allow update: if false;
         allow delete: if isValidId(uid) && isValidId(relId)
-          && isVerifiedOwner(uid)
+          && isVerifiedUser()
           && parentUserExists(uid)
-          && existing().ownerUid == request.auth.uid;
+          && (
+            (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+            hasTreeEditorAccess(uid, existing().familyTreeId)
+          );
       }
 
       match /stories/{storyId} {
-        allow get: if isValidId(uid) && isValidId(storyId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
-        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        allow get: if isValidId(uid) && isValidId(storyId) && (
+          (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+          hasTreeReadAccess(uid, existing().familyTreeId)
+        );
+        allow list: if isValidId(uid) && isBoundedQuery() && (
+          (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+          hasTreeReadAccess(uid, existing().familyTreeId)
+        );
         allow create: if isValidId(uid) && isValidId(storyId)
-          && isVerifiedOwner(uid)
-          && parentUserExists(uid)
+          && isVerifiedUser()
           && isValidFamilyStoryDoc(incoming(), uid)
           && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isValidId(uid) && isValidId(storyId)
-          && isVerifiedOwner(uid)
+          && incoming().updatedAt == request.time
           && parentUserExists(uid)
-          && existing().ownerUid == request.auth.uid
+          && (
+            isVerifiedOwner(uid) ||
+            hasTreeEditorAccess(uid, incoming().familyTreeId)
+          );
+        allow update: if isValidId(uid) && isValidId(storyId)
+          && isVerifiedUser()
           && isValidFamilyStoryDoc(incoming(), uid)
           && incoming().id == existing().id
           && incoming().ownerUid == existing().ownerUid
@@ -554,35 +901,60 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'content', 'eventDate', 'mediaUrl', 'mediaCaption',
             'mediaType', 'privacyLevel', 'isHighlighted', 'updatedAt'
-          ]);
-        allow delete: if isValidId(uid) && isValidId(storyId)
-          && isVerifiedOwner(uid)
+          ])
           && parentUserExists(uid)
-          && existing().ownerUid == request.auth.uid;
+          && (
+            (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+            hasTreeEditorAccess(uid, existing().familyTreeId)
+          );
+        allow delete: if isValidId(uid) && isValidId(storyId)
+          && isVerifiedUser()
+          && parentUserExists(uid)
+          && (
+            (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+            hasTreeEditorAccess(uid, existing().familyTreeId)
+          );
       }
 
       match /collaborators/{collabId} {
-        allow get: if isValidId(uid) && isValidId(collabId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
-        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        // Collaborator records contain email PII: strictly isolated to Owner and Tree Admins
+        allow get: if isValidId(uid) && isValidId(collabId) && (
+          (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+          hasTreeAdminAccess(uid, existing().familyTreeId)
+        );
+        allow list: if isValidId(uid) && isBoundedQuery() && (
+          (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+          hasTreeAdminAccess(uid, existing().familyTreeId)
+        );
         allow create: if isValidId(uid) && isValidId(collabId)
-          && isVerifiedOwner(uid)
-          && parentUserExists(uid)
+          && isVerifiedUser()
           && isValidTreeCollaboratorDoc(incoming(), uid)
           && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isValidId(uid) && isValidId(collabId)
-          && isVerifiedOwner(uid)
+          && incoming().updatedAt == request.time
           && parentUserExists(uid)
-          && existing().ownerUid == request.auth.uid
+          && (
+            isVerifiedOwner(uid) ||
+            (incoming().role != 'owner' && hasTreeAdminAccess(uid, incoming().familyTreeId))
+          );
+        allow update: if isValidId(uid) && isValidId(collabId)
+          && isVerifiedUser()
           && isValidTreeCollaboratorDoc(incoming(), uid)
+          && existing().role != 'owner'
+          && incoming().role != 'owner'
           && incoming().id == existing().id
           && incoming().ownerUid == existing().ownerUid
           && incoming().familyTreeId == existing().familyTreeId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'role', 'status', 'userName', 'joinedAt', 'reviewedBy', 'reviewedAt', 'reviewNote', 'updatedAt'
-          ]);
+            'memberUid', 'role', 'status', 'userName', 'joinedAt',
+            'reviewedBy', 'reviewedAt', 'reviewNote', 'updatedAt'
+          ])
+          && parentUserExists(uid)
+          && (
+            (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+            hasTreeAdminAccess(uid, existing().familyTreeId)
+          );
         allow delete: if false;
       }
 
@@ -591,14 +963,13 @@ service cloud.firestore {
         allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
         allow create: if isValidId(uid) && isValidId(groupId)
           && isVerifiedOwner(uid)
-          && parentUserExists(uid)
           && isValidArisanGroupDoc(incoming(), uid)
           && incoming().status == 'active'
           && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
+          && incoming().updatedAt == request.time
+          && parentUserExists(uid);
         allow update: if isValidId(uid) && isValidId(groupId)
           && isVerifiedOwner(uid)
-          && parentUserExists(uid)
           && existing().ownerUid == request.auth.uid
           && existing().status == 'active'
           && isValidArisanGroupDoc(incoming(), uid)
@@ -608,7 +979,8 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'description', 'rules', 'status', 'updatedAt'
-          ]);
+          ])
+          && parentUserExists(uid);
         allow delete: if false;
       }
 
@@ -617,19 +989,19 @@ service cloud.firestore {
         allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
         allow create: if isValidId(uid) && isValidId(arisanMemberId)
           && isVerifiedOwner(uid)
-          && parentUserExists(uid)
           && isValidArisanMemberDoc(incoming(), uid)
-          && incoming().joinedAt == request.time;
+          && incoming().joinedAt == request.time
+          && parentUserExists(uid);
         allow update: if isValidId(uid) && isValidId(arisanMemberId)
           && isVerifiedOwner(uid)
-          && parentUserExists(uid)
           && existing().ownerUid == request.auth.uid
           && isValidArisanMemberDoc(incoming(), uid)
           && incoming().id == existing().id
           && incoming().ownerUid == existing().ownerUid
           && incoming().groupId == existing().groupId
           && incoming().joinedAt == existing().joinedAt
-          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'contactNote', 'role', 'status']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'contactNote', 'role', 'status'])
+          && parentUserExists(uid);
         allow delete: if false;
       }
 
@@ -638,14 +1010,13 @@ service cloud.firestore {
         allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
         allow create: if isValidId(uid) && isValidId(periodId)
           && isVerifiedOwner(uid)
-          && parentUserExists(uid)
           && isValidArisanPeriodDoc(incoming(), uid)
           && incoming().status == 'open'
           && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
+          && incoming().updatedAt == request.time
+          && parentUserExists(uid);
         allow update: if isValidId(uid) && isValidId(periodId)
           && isVerifiedOwner(uid)
-          && parentUserExists(uid)
           && existing().ownerUid == request.auth.uid
           && existing().status == 'open'
           && isValidArisanPeriodDoc(incoming(), uid)
@@ -658,7 +1029,8 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'status', 'winnerMemberId', 'payoutAmount', 'drawMethodUsed',
             'drawExecutedBy', 'drawExecutedAt', 'drawNotes', 'updatedAt'
-          ]);
+          ])
+          && parentUserExists(uid);
         allow delete: if false;
       }
 
@@ -667,14 +1039,13 @@ service cloud.firestore {
         allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
         allow create: if isValidId(uid) && isValidId(paymentId)
           && isVerifiedOwner(uid)
-          && parentUserExists(uid)
           && isValidArisanPaymentDoc(incoming(), uid)
           && incoming().isReversed == false
           && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
+          && incoming().updatedAt == request.time
+          && parentUserExists(uid);
         allow update: if isValidId(uid) && isValidId(paymentId)
           && isVerifiedOwner(uid)
-          && parentUserExists(uid)
           && existing().ownerUid == request.auth.uid
           && existing().isReversed == false
           && incoming().isReversed == true
@@ -688,7 +1059,8 @@ service cloud.firestore {
           && incoming().penaltyPaid == existing().penaltyPaid
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['isReversed', 'reversalReason', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['isReversed', 'reversalReason', 'updatedAt'])
+          && parentUserExists(uid);
         allow delete: if false;
       }
 
@@ -697,20 +1069,30 @@ service cloud.firestore {
         allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
         allow create: if isValidId(uid) && isValidId(txId)
           && isVerifiedOwner(uid)
-          && parentUserExists(uid)
           && isValidArisanCashTransactionDoc(incoming(), uid)
-          && incoming().createdAt == request.time;
+          && incoming().createdAt == request.time
+          && parentUserExists(uid);
         allow update, delete: if false;
       }
 
       match /auditLogs/{logId} {
-        allow get: if isValidId(uid) && isValidId(logId) && isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid;
-        allow list: if isValidId(uid) && isVerifiedOwner(uid) && isBoundedQuery() && existing().ownerUid == request.auth.uid;
+        allow get: if isValidId(uid) && isValidId(logId) && (
+          (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+          hasTreeReadAccess(uid, existing().familyTreeId)
+        );
+        allow list: if isValidId(uid) && isBoundedQuery() && (
+          (isVerifiedOwner(uid) && existing().ownerUid == request.auth.uid) ||
+          hasTreeReadAccess(uid, existing().familyTreeId)
+        );
         allow create: if isValidId(uid) && isValidId(logId)
-          && isVerifiedOwner(uid)
-          && parentUserExists(uid)
+          && isVerifiedUser()
           && isValidAuditLogDoc(incoming(), uid)
-          && incoming().createdAt == request.time;
+          && incoming().createdAt == request.time
+          && parentUserExists(uid)
+          && (
+            isVerifiedOwner(uid) ||
+            ('familyTreeId' in incoming() && hasTreeEditorAccess(uid, incoming().familyTreeId))
+          );
         allow update, delete: if false;
       }
     }

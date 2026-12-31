@@ -27,6 +27,7 @@ export interface UserProfile {
 export interface FamilyTreeSummary {
   id: number;
   ownerId: number;
+  ownerUid?: string;
   name: string;
   description: string;
   visibility: TreeVisibility;
@@ -108,6 +109,7 @@ export interface TreeCollaborator {
   id: number;
   familyTreeId: number;
   userId: number | null;
+  memberUid?: string | null;
   userName: string | null;
   userEmail: string | null;
   invitedEmail: string | null;

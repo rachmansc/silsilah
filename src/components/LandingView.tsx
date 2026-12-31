@@ -5,7 +5,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronUp,
   Copy,
   ExternalLink,
   GitBranch,
@@ -14,7 +13,19 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { firebaseProjectId, type ParsedAuthError } from '../lib/firebase.ts';
+import {
+  AmbientGridBackdrop,
+  DynamicGlassSurface,
+  HudScanOverlay,
+  MagneticButton,
+  RadarPulseBeacon,
+  SPRING_FLUID,
+  SPRING_SNAPPY,
+  ScrambleText,
+  Tilt3DCard,
+} from './motion/MotionPrimitives.tsx';
 
 interface LandingViewProps {
   onSignIn: () => Promise<void>;
@@ -77,10 +88,16 @@ export function LandingView({
   };
 
   return (
-    <div className="min-h-screen bg-[#f3f7fd] text-[#0f2444]">
-      {/* Top Bar Contract: 3 clean zones */}
-      <header className="sticky top-0 z-30 border-b border-blue-100/80 bg-white/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-5 py-4">
+    <div className="relative min-h-screen bg-[#f3f7fd] text-[#0f2444]">
+      {/* Subtle Ambient Architectural Grid behind page body */}
+      <AmbientGridBackdrop variant="light" className="fixed inset-0 z-0 h-full w-full" />
+
+      {/* Top Bar Contract: 3 clean zones with Dynamic Glassmorphism Blur Shift */}
+      <DynamicGlassSurface
+        tone="light"
+        className="sticky top-0 z-30 border-b border-blue-100/80 bg-white/80"
+      >
+        <header className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-5 py-4">
           <a
             href="#top"
             className="text-lg font-extrabold tracking-tight text-[#12305c] whitespace-nowrap shrink-0"
@@ -101,23 +118,26 @@ export function LandingView({
               Bantuan
             </a>
           </nav>
-          <button
+          <MagneticButton
             type="button"
+            strength={5}
+            glowColor="rgba(59, 130, 246, 0.2)"
             onClick={onSignIn}
             disabled={signingIn}
-            className="inline-flex items-center gap-2.5 rounded-full bg-white px-4 py-2 text-sm font-bold text-[#0f2444] border border-blue-200 shadow-xs hover:bg-blue-50 active:scale-[0.98] transition-all disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2.5 rounded-full bg-white/95 px-4 py-2 text-sm font-bold text-[#0f2444] border border-blue-200 shadow-xs hover:bg-blue-50 transition-all disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <GoogleMark className="h-4 w-4 shrink-0" />
             <span>{signingIn ? 'Memproses...' : 'Masuk Google'}</span>
-          </button>
-        </div>
-      </header>
+          </MagneticButton>
+        </header>
+      </DynamicGlassSurface>
 
-      {/* Curved Royal-Blue Hero matching the UI design DNA */}
+      {/* Curved Royal-Blue Hero with Interactive Ambient Particle/Grid Pulse */}
       <section
         id="top"
-        className="relative overflow-hidden rounded-b-[40px] bg-gradient-to-br from-[#163a72] via-[#245cb5] to-[#3c83e4] text-white"
+        className="relative z-10 overflow-hidden rounded-b-[40px] bg-gradient-to-br from-[#163a72] via-[#245cb5] to-[#3c83e4] text-white"
       >
+        <AmbientGridBackdrop variant="hero" className="absolute inset-0 h-full w-full" />
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -right-24 -top-24 h-96 w-96 rounded-full bg-white/10 blur-2xl"
@@ -127,13 +147,21 @@ export function LandingView({
           className="pointer-events-none absolute -left-20 bottom-0 h-72 w-72 rounded-full bg-[#0a1d3a]/30 blur-2xl"
         />
 
-        <div className="relative mx-auto grid max-w-6xl items-center gap-10 px-5 py-14 lg:grid-cols-12 lg:py-20">
-          <div className="lg:col-span-7 space-y-6">
+        <div className="relative z-10 mx-auto grid max-w-6xl items-center gap-10 px-5 py-14 lg:grid-cols-12 lg:py-20">
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={SPRING_FLUID}
+            className="lg:col-span-7 space-y-6"
+          >
             <p className="text-sm font-medium text-blue-100">
               Platform Silsilah & Arisan Keluarga Digital
             </p>
             <h1 className="max-w-2xl text-3xl font-extrabold leading-tight tracking-tight sm:text-5xl [text-wrap:balance]">
-              Jaga Cerita Keluarga, Hubungkan Setiap Generasi.
+              <ScrambleText
+                text="Jaga Cerita Keluarga, Hubungkan Setiap Generasi."
+                durationMs={560}
+              />
             </h1>
             <p className="max-w-xl text-base leading-relaxed text-blue-100/95">
               Dokumentasikan pohon silsilah lintas generasi, kenangan, hubungan kekerabatan, hingga
@@ -182,18 +210,20 @@ export function LandingView({
 
             <div className="space-y-2.5 pt-2">
               <div className="flex flex-wrap items-center gap-3.5">
-                <button
+                <MagneticButton
                   type="button"
+                  strength={7}
+                  glowColor="rgba(59, 130, 246, 0.25)"
                   onClick={onSignIn}
                   disabled={signingIn}
-                  className="inline-flex items-center gap-3 rounded-full bg-white pl-5 pr-2.5 py-2.5 text-sm font-bold text-[#102b56] shadow-lg shadow-blue-950/25 hover:bg-blue-50 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
+                  className="inline-flex items-center gap-3 rounded-full bg-white pl-5 pr-2.5 py-2.5 text-sm font-bold text-[#102b56] shadow-lg shadow-blue-950/25 hover:bg-blue-50 transition-all cursor-pointer disabled:opacity-60"
                 >
                   <GoogleMark className="h-5 w-5 shrink-0" />
                   <span>{signingIn ? 'Menghubungkan Akun...' : 'Masuk dengan Google'}</span>
                   <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#102b56] text-white">
                     <ArrowRight className="h-4 w-4" />
                   </span>
-                </button>
+                </MagneticButton>
 
                 <button
                   type="button"
@@ -208,30 +238,42 @@ export function LandingView({
                 1 klik dengan akun Google Anda — langsung masuk tanpa perlu membuat kata sandi baru.
               </p>
             </div>
-          </div>
+          </motion.div>
 
-          {/* Interactive-style Dark Navy Preview Card echoing the attached UI */}
-          <div id="visualisasi" className="lg:col-span-5">
-            <div className="rounded-[28px] bg-gradient-to-br from-[#0b1f3f] to-[#173a70] p-6 shadow-2xl shadow-blue-950/40 border border-white/10">
+          {/* Interactive 3D Tilt Dark Navy Preview Card with HUD Scanline & Radar Pulse */}
+          <motion.div
+            id="visualisasi"
+            initial={{ opacity: 0, y: 24, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ ...SPRING_FLUID, delay: 0.08 }}
+            className="lg:col-span-5"
+          >
+            <Tilt3DCard
+              maxTilt={8}
+              enableScanline
+              glowColor="rgba(124, 192, 255, 0.28)"
+              className="rounded-[28px] bg-gradient-to-br from-[#0b1f3f] to-[#173a70] p-6 shadow-2xl shadow-blue-950/40 border border-white/15 backdrop-blur-xl"
+            >
               <div className="flex items-center justify-between border-b border-white/10 pb-4">
                 <div>
                   <p className="text-xs text-blue-200">Pratinjau Pohon Keluarga</p>
                   <h2 className="text-lg font-bold text-white">Keluarga Besar Santoso</h2>
                 </div>
-                <span className="font-mono-num text-xs text-emerald-400 font-semibold">
-                  3 Generasi · 9 Anggota
+                <span className="inline-flex items-center gap-2 font-mono-num text-xs text-emerald-400 font-semibold">
+                  <RadarPulseBeacon color="emerald" size="sm" />
+                  <ScrambleText text="3 Generasi · 9 Anggota" durationMs={520} charset="digits" />
                 </span>
               </div>
 
-              {/* Clean mini-tree visual SVG */}
+              {/* Clean mini-tree visual with 3D Z-layer depth */}
               <div className="my-5 space-y-4">
                 <div className="flex items-center justify-center gap-3">
-                  <div className="rounded-xl bg-white/10 px-3.5 py-2 text-center border border-white/15">
+                  <div className="rounded-xl bg-white/10 backdrop-blur-md px-3.5 py-2 text-center border border-white/15 shadow-sm">
                     <p className="text-xs font-bold text-white">R. Bambang</p>
                     <p className="text-[11px] text-blue-200 font-mono-num">1942–2016</p>
                   </div>
                   <div className="h-0.5 w-6 bg-emerald-400/80" />
-                  <div className="rounded-xl bg-white/10 px-3.5 py-2 text-center border border-white/15">
+                  <div className="rounded-xl bg-white/10 backdrop-blur-md px-3.5 py-2 text-center border border-white/15 shadow-sm">
                     <p className="text-xs font-bold text-white">Hj. Rahmawati</p>
                     <p className="text-[11px] text-emerald-300">Masih Hidup</p>
                   </div>
@@ -240,11 +282,11 @@ export function LandingView({
                 <div className="mx-auto h-5 w-0.5 bg-blue-300/50" />
 
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-xl bg-[#1d4d97]/70 px-3 py-2 text-center border border-blue-300/20">
+                  <div className="rounded-xl bg-[#1d4d97]/75 backdrop-blur-md px-3 py-2 text-center border border-blue-300/25">
                     <p className="text-xs font-bold text-white">Hendra Santoso</p>
                     <p className="text-[11px] text-blue-200">Cabang Jakarta</p>
                   </div>
-                  <div className="rounded-xl bg-[#1d4d97]/70 px-3 py-2 text-center border border-blue-300/20">
+                  <div className="rounded-xl bg-[#1d4d97]/75 backdrop-blur-md px-3 py-2 text-center border border-blue-300/25">
                     <p className="text-xs font-bold text-white">Siti Nurhaliza</p>
                     <p className="text-[11px] text-blue-200">Cabang Bandung</p>
                   </div>
@@ -254,7 +296,7 @@ export function LandingView({
                   {['Rizki', 'Nadia', 'Fajar'].map((name) => (
                     <div
                       key={name}
-                      className="rounded-lg bg-white/5 px-2 py-1.5 text-center border border-white/10"
+                      className="rounded-lg bg-white/8 px-2 py-1.5 text-center border border-white/10"
                     >
                       <p className="text-xs font-semibold text-white">{name}</p>
                       <p className="text-[10px] text-blue-200">Generasi 3</p>
@@ -265,15 +307,17 @@ export function LandingView({
 
               <div className="flex items-center justify-between pt-2 text-xs text-blue-200">
                 <span>Arisan Trah · Kas Transparan</span>
-                <span className="font-mono-num text-emerald-400 font-semibold">Rp 1.150.000</span>
+                <span className="font-mono-num text-emerald-400 font-semibold">
+                  <ScrambleText text="Rp 1.150.000" durationMs={560} charset="digits" />
+                </span>
               </div>
-            </div>
-          </div>
+            </Tilt3DCard>
+          </motion.div>
         </div>
       </section>
 
-      {/* Core Features Grid */}
-      <section id="fitur" className="mx-auto max-w-6xl px-5 py-16">
+      {/* Core Features Grid with 3D Tilt & Hover Spotlight */}
+      <section id="fitur" className="relative z-10 mx-auto max-w-6xl px-5 py-16">
         <div className="max-w-2xl">
           <h2 className="text-2xl font-extrabold tracking-tight text-[#0f2444] sm:text-3xl">
             Satu Ruang Digital untuk Silsilah dan Kebersamaan Keluarga
@@ -307,24 +351,27 @@ export function LandingView({
               desc: 'Simpan kenangan berharga, atur peran Owner/Admin/Editor/Viewer, dan pantau setiap perubahan di Log Audit.',
             },
           ].map((item) => (
-            <div
+            <Tilt3DCard
               key={item.title}
-              className="rounded-3xl bg-white p-6 border border-blue-100/90 shadow-sm"
+              maxTilt={6}
+              glowColor="rgba(59, 130, 246, 0.16)"
+              className="h-full rounded-3xl bg-white/90 backdrop-blur-md p-6 border border-blue-100/90 shadow-sm"
             >
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#dbeafe] text-[#1d5fd1]">
                 <item.icon className="h-6 w-6" />
               </div>
               <h3 className="mt-4 text-base font-bold text-[#0f2444]">{item.title}</h3>
               <p className="mt-2 text-sm leading-relaxed text-slate-600">{item.desc}</p>
-            </div>
+            </Tilt3DCard>
           ))}
         </div>
       </section>
 
-      {/* Privacy & Security Section */}
-      <section id="privasi" className="mx-auto max-w-6xl px-5 pb-16">
-        <div className="rounded-[32px] bg-[#0f274a] p-8 text-white sm:p-10 grid gap-8 lg:grid-cols-12 items-center">
-          <div className="lg:col-span-7 space-y-4">
+      {/* Privacy & Security Section with Subtle HUD Scanline */}
+      <section id="privasi" className="relative z-10 mx-auto max-w-6xl px-5 pb-16">
+        <div className="relative overflow-hidden rounded-[32px] bg-[#0f274a] p-8 text-white sm:p-10 grid gap-8 lg:grid-cols-12 items-center shadow-xl shadow-blue-950/15">
+          <HudScanOverlay />
+          <div className="relative z-10 lg:col-span-7 space-y-4">
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-300">
               <ShieldCheck className="h-4 w-4" />
               <span>Privasi & Tata Kelola Data Keluarga</span>
@@ -337,7 +384,7 @@ export function LandingView({
               menentukan siapa yang dapat melihat, menyunting, atau mencatat transaksi arisan.
             </p>
           </div>
-          <div className="lg:col-span-5 space-y-3 text-sm">
+          <div className="relative z-10 lg:col-span-5 space-y-3 text-sm">
             {[
               'Hak akses per pohon: Owner, Admin, Editor, dan Viewer',
               'Tautan publik otomatis menyembunyikan data anggota masih hidup',
@@ -353,8 +400,8 @@ export function LandingView({
         </div>
       </section>
 
-      {/* FAQ Section */}
-      <section id="faq" className="mx-auto max-w-4xl px-5 pb-20">
+      {/* FAQ Section with Spring Physics Accordion */}
+      <section id="faq" className="relative z-10 mx-auto max-w-4xl px-5 pb-20">
         <h2 className="text-2xl font-extrabold text-[#0f2444] text-center">
           Pertanyaan yang Sering Diajukan
         </h2>
@@ -364,7 +411,7 @@ export function LandingView({
             return (
               <div
                 key={item.q}
-                className="rounded-2xl bg-white border border-blue-100 overflow-hidden"
+                className="rounded-2xl bg-white/90 backdrop-blur-sm border border-blue-100 overflow-hidden transition-shadow hover:shadow-sm"
               >
                 <button
                   type="button"
@@ -372,17 +419,29 @@ export function LandingView({
                   className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left text-sm font-bold text-[#0f2444] hover:bg-blue-50/40 cursor-pointer"
                 >
                   <span>{item.q}</span>
-                  {isOpen ? (
-                    <ChevronUp className="h-4 w-4 shrink-0 text-slate-500" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4 shrink-0 text-slate-500" />
-                  )}
+                  <motion.span
+                    animate={{ rotate: isOpen ? 180 : 0 }}
+                    transition={SPRING_SNAPPY}
+                    className="shrink-0 text-slate-500"
+                  >
+                    <ChevronDown className="h-4 w-4" />
+                  </motion.span>
                 </button>
-                {isOpen && (
-                  <div className="border-t border-blue-50 px-5 py-4 text-sm leading-relaxed text-slate-600">
-                    {item.a}
-                  </div>
-                )}
+                <AnimatePresence initial={false}>
+                  {isOpen && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={SPRING_FLUID}
+                      className="overflow-hidden"
+                    >
+                      <div className="border-t border-blue-50 px-5 py-4 text-sm leading-relaxed text-slate-600">
+                        {item.a}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             );
           })}
@@ -390,7 +449,7 @@ export function LandingView({
       </section>
 
       {/* Footer */}
-      <footer className="border-t border-blue-100 bg-white py-8">
+      <footer className="relative z-10 border-t border-blue-100 bg-white/90 backdrop-blur-md py-8">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-5 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2 font-semibold text-[#12305c]">
             <Lock className="h-3.5 w-3.5" />

@@ -128,6 +128,27 @@ export function AccessRequestView({
                 menggunakan akun Google mereka sendiri.
               </p>
             </div>
+          ) : existingForThisTree && existingForThisTree.status === 'approved' ? (
+            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 text-xs text-emerald-900 space-y-3">
+              <p className="font-bold inline-flex items-center gap-1.5">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                <span>Pengajuan Akses Anda Sudah Disetujui!</span>
+              </p>
+              <p>
+                Peran Anda pada pohon ini:{' '}
+                <strong className="uppercase">
+                  {existingForThisTree.approvedRole ?? existingForThisTree.requestedRole}
+                </strong>
+                . Seluruh data anggota keluarga yang tersimpan sekarang dapat diakses.
+              </p>
+              <button
+                type="button"
+                onClick={onBackToApp}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1d5fd1] px-4 py-2 text-xs font-bold text-white hover:bg-[#164eb0] cursor-pointer"
+              >
+                <span>Buka Pohon Keluarga Sekarang</span>
+              </button>
+            </div>
           ) : existingForThisTree && existingForThisTree.status === 'pending_approval' ? (
             <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900 space-y-1">
               <p className="font-bold inline-flex items-center gap-1.5">

@@ -29,6 +29,7 @@ import type {
   TreeRole,
   TreeVisibility,
 } from '../types/domain.ts';
+import { LayoutGroup, motion } from 'motion/react';
 import {
   downloadTextFile,
   exportMembersToCsv,
@@ -36,6 +37,12 @@ import {
   parseMembersCsv,
   type ParsedCsvMemberRow,
 } from '../utils/csv.ts';
+import {
+  MagneticButton,
+  RadarPulseBeacon,
+  SPRING_SNAPPY,
+  ScrambleText,
+} from './motion/MotionPrimitives.tsx';
 
 interface AccessAndExportViewProps {
   mode: 'access' | 'data' | 'audit';
@@ -258,7 +265,7 @@ export function AccessAndExportView({
 
   const joinRequestUrl = `${window.location.origin}/?joinTree=${encodeURIComponent(
     String(tree.id),
-  )}&owner=${encodeURIComponent(currentUserUid)}&name=${encodeURIComponent(tree.name)}`;
+  )}&owner=${encodeURIComponent(tree.ownerUid ?? currentUserUid)}&name=${encodeURIComponent(tree.name)}`;
 
   const copyShareLink = () => {
     if (!shareUrl) return;
@@ -725,25 +732,28 @@ export function AccessAndExportView({
         </div>
       )}
 
-      {/* Top KPI Summary Strip (flat single-elevation surface with hairline dividers) */}
-      <div className="rounded-3xl bg-white border border-blue-100 grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-blue-100/80">
+      {/* Top KPI Summary Strip with ScrambleText Counters & Live Approval Radar Pulse */}
+      <div className="rounded-3xl bg-white/90 backdrop-blur-md border border-blue-100 grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-blue-100/80 shadow-xs">
         <div className="p-4 sm:p-5">
           <p className="text-xs font-medium text-slate-500">Pengguna Aktif</p>
           <p className="mt-1 text-2xl font-extrabold text-[#0f2444] font-mono-num tabular-nums">
-            {activeCount}
+            <ScrambleText text={String(activeCount)} durationMs={360} charset="digits" />
           </p>
           <p className="mt-0.5 text-xs text-slate-500">
             Peran Anda: <span className="font-semibold text-[#143466]">{ROLE_META[tree.role].label}</span>
           </p>
         </div>
         <div className="p-4 sm:p-5">
-          <p className="text-xs font-medium text-slate-500">Menunggu Approval Admin</p>
+          <p className="text-xs font-medium text-slate-500 inline-flex items-center gap-2">
+            <span>Menunggu Approval Admin</span>
+            {totalPending > 0 && <RadarPulseBeacon color="amber" size="sm" />}
+          </p>
           <p
             className={`mt-1 text-2xl font-extrabold font-mono-num tabular-nums ${
               totalPending > 0 ? 'text-amber-700' : 'text-[#0f2444]'
             }`}
           >
-            {totalPending}
+            <ScrambleText text={String(totalPending)} durationMs={360} charset="digits" />
           </p>
           <p className="mt-0.5 text-xs text-slate-500">
             {totalPending > 0 ? 'Perlu tinjauan dan persetujuan' : 'Semua permintaan sudah diproses'}
@@ -752,80 +762,69 @@ export function AccessAndExportView({
         <div className="p-4 sm:p-5">
           <p className="text-xs font-medium text-slate-500">Undangan Terkirim</p>
           <p className="mt-1 text-2xl font-extrabold text-[#0f2444] font-mono-num tabular-nums">
-            {invitedCount}
+            <ScrambleText text={String(invitedCount)} durationMs={360} charset="digits" />
           </p>
           <p className="mt-0.5 text-xs text-slate-500">Dapat diaktifkan langsung oleh Admin</p>
         </div>
         <div className="p-4 sm:p-5">
           <p className="text-xs font-medium text-slate-500">Ditolak / Dicabut</p>
           <p className="mt-1 text-2xl font-extrabold text-[#0f2444] font-mono-num tabular-nums">
-            {inactiveCount}
+            <ScrambleText text={String(inactiveCount)} durationMs={360} charset="digits" />
           </p>
           <p className="mt-0.5 text-xs text-slate-500">Tercatat lengkap pada log audit</p>
         </div>
       </div>
 
-      {/* Segmented Navigation Bar + Shareable Join Link CTA */}
+      {/* Liquid Morphing Segmented Navigation Bar + Magnetic Shareable Join Link CTA */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-1 overflow-x-auto rounded-2xl bg-[#eaf1fc] p-1">
-          <button
-            type="button"
-            onClick={() => setAccessTab('approvals')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-              accessTab === 'approvals'
-                ? 'bg-white text-[#0f2444] shadow-xs'
-                : 'text-slate-600 hover:text-[#0f2444]'
-            }`}
-          >
-            <UserCheck className="h-3.5 w-3.5" />
-            <span>Antrean Approval</span>
-            {totalPending > 0 && (
-              <span className="font-mono-num tabular-nums text-amber-700">({totalPending})</span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setAccessTab('users')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-              accessTab === 'users'
-                ? 'bg-white text-[#0f2444] shadow-xs'
-                : 'text-slate-600 hover:text-[#0f2444]'
-            }`}
-          >
-            <Users className="h-3.5 w-3.5" />
-            <span>Pengguna & Role</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setAccessTab('roles')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-              accessTab === 'roles'
-                ? 'bg-white text-[#0f2444] shadow-xs'
-                : 'text-slate-600 hover:text-[#0f2444]'
-            }`}
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span>Matriks Role</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setAccessTab('privacy')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-              accessTab === 'privacy'
-                ? 'bg-white text-[#0f2444] shadow-xs'
-                : 'text-slate-600 hover:text-[#0f2444]'
-            }`}
-          >
-            <LinkIcon className="h-3.5 w-3.5" />
-            <span>Privasi & Tautan</span>
-          </button>
-        </div>
+        <LayoutGroup id="access-segmented-tabs">
+          <div className="flex items-center gap-1 overflow-x-auto rounded-2xl bg-[#eaf1fc]/90 backdrop-blur-sm p-1">
+            {(
+              [
+                { id: 'approvals' as const, label: 'Antrean Approval', icon: UserCheck, badge: totalPending },
+                { id: 'users' as const, label: 'Pengguna & Role', icon: Users, badge: 0 },
+                { id: 'roles' as const, label: 'Matriks Role', icon: ShieldCheck, badge: 0 },
+                { id: 'privacy' as const, label: 'Privasi & Tautan', icon: LinkIcon, badge: 0 },
+              ]
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const isActive = accessTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setAccessTab(tab.id)}
+                  className={`relative z-10 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    isActive ? 'text-[#0f2444]' : 'text-slate-600 hover:text-[#0f2444]'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="access-tab-pill"
+                      transition={SPRING_SNAPPY}
+                      className="absolute inset-0 -z-10 rounded-xl bg-white shadow-xs"
+                    />
+                  )}
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
+                  {tab.badge > 0 && (
+                    <span className="inline-flex items-center gap-1 font-mono-num tabular-nums text-amber-700">
+                      <RadarPulseBeacon color="amber" size="sm" />({tab.badge})
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </LayoutGroup>
 
         {canAdmin && (
-          <button
+          <MagneticButton
             type="button"
+            strength={5}
+            glowColor="rgba(59, 130, 246, 0.18)"
             onClick={copyJoinRequestLink}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white px-4 py-2 text-xs font-bold text-[#143466] hover:bg-[#edf4ff] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white/95 px-4 py-2 text-xs font-bold text-[#143466] hover:bg-[#edf4ff] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             {copiedJoinLink ? (
               <Check className="h-3.5 w-3.5 text-emerald-600" />
@@ -835,7 +834,7 @@ export function AccessAndExportView({
             <span>
               {copiedJoinLink ? 'Tautan Pengajuan Tersalin' : 'Salin Tautan Pengajuan Akses'}
             </span>
-          </button>
+          </MagneticButton>
         )}
       </div>
 

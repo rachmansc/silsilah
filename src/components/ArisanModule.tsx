@@ -22,7 +22,9 @@ import type {
   FamilyTreeSummary,
 } from '../types/domain.ts';
 import { downloadTextFile, exportArisanReportCsv } from '../utils/csv.ts';
+import { LayoutGroup, motion } from 'motion/react';
 import { formatRupiah } from '../utils/kinship.ts';
+import { SPRING_SNAPPY } from './motion/MotionPrimitives.tsx';
 
 interface ArisanModuleProps {
   groups: ArisanGroupSummary[];
@@ -731,31 +733,41 @@ export function ArisanModule({
         </div>
       )}
 
-      {/* Sub-navigation Tabs */}
-      <div className="no-print flex gap-1.5 overflow-x-auto rounded-2xl bg-white p-1.5 border border-blue-100 no-scrollbar">
-        {(
-          [
-            ['payments', 'Pembayaran Iuran'],
-            ['participants', 'Peserta & Periode'],
-            ['draw', 'Undian & Penerima'],
-            ['cash', 'Buku Kas'],
-            ['reports', 'Laporan & Audit'],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setSubTab(key)}
-            className={`rounded-xl px-4 py-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              subTab === key
-                ? 'bg-[#163a72] text-white shadow-xs'
-                : 'text-slate-600 hover:bg-[#edf4ff] hover:text-[#143466]'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      {/* Liquid Morphing Sub-navigation Tabs */}
+      <LayoutGroup id="arisan-subtabs">
+        <div className="no-print flex gap-1.5 overflow-x-auto rounded-2xl bg-white/90 backdrop-blur-md p-1.5 border border-blue-100 no-scrollbar">
+          {(
+            [
+              ['payments', 'Pembayaran Iuran'],
+              ['participants', 'Peserta & Periode'],
+              ['draw', 'Undian & Penerima'],
+              ['cash', 'Buku Kas'],
+              ['reports', 'Laporan & Audit'],
+            ] as const
+          ).map(([key, label]) => {
+            const active = subTab === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSubTab(key)}
+                className={`relative z-10 rounded-xl px-4 py-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  active ? 'text-white' : 'text-slate-600 hover:bg-[#edf4ff] hover:text-[#143466]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="arisan-subtab-pill"
+                    transition={SPRING_SNAPPY}
+                    className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-[#123160] to-[#1b4b94] shadow-xs"
+                  />
+                )}
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </LayoutGroup>
 
       {/* TAB 1: PEMBAYARAN IURAN */}
       {subTab === 'payments' && (

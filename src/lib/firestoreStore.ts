@@ -53,12 +53,19 @@ function nextNumericId(): number {
   return Date.now() * 1000 + idSeq;
 }
 
+interface TreeAccessContext {
+  ownerUid: string;
+  role: TreeRole;
+}
+
 let cachedEnsuredUid: string | null = null;
 let cachedProfile: UserProfile | null = null;
+const treeContextCache = new Map<number, TreeAccessContext>();
 
 export function resetFirestoreStoreCache(): void {
   cachedEnsuredUid = null;
   cachedProfile = null;
+  treeContextCache.clear();
 }
 
 function clamp(val: unknown, maxLen: number): string {
@@ -188,9 +195,536 @@ async function listSubcollection<T>(
   }
 }
 
+async function listTreeSubcollection<T>(
+  ownerUid: string,
+  treeId: number,
+  subcollection: string,
+  mapper: (data: Record<string, unknown>) => T,
+): Promise<T[]> {
+  const path = `users/${ownerUid}/${subcollection}`;
+  try {
+    const q = query(
+      collection(db, 'users', ownerUid, subcollection),
+      where('familyTreeId', '==', treeId),
+      limit(QUERY_LIMIT),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => mapper(d.data() as Record<string, unknown>));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+interface WorkspaceAccessRecord {
+  id: string;
+  ownerUid: string;
+  memberUid: string;
+  memberEmail: string;
+  memberName: string;
+  status: 'active' | 'revoked';
+  allowedTreeIds: number[];
+  editorTreeIds: number[];
+  adminTreeIds: number[];
+}
+
+interface TreeEmailGrantRecord {
+  docId: string;
+  id: number;
+  ownerUid: string;
+  familyTreeId: number;
+  memberEmail: string;
+  role: 'admin' | 'editor' | 'viewer';
+  status: 'active' | 'revoked';
+}
+
+function hashEmailKey(emailLower: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < emailLower.length; i++) {
+    const c = emailLower.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+function emailGrantDocId(ownerUid: string, familyTreeId: number, emailLower: string): string {
+  return `${ownerUid}_${familyTreeId}_${hashEmailKey(emailLower)}`;
+}
+
+function toNumberList(val: unknown): number[] {
+  if (!Array.isArray(val)) return [];
+  return Array.from(
+    new Set(val.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0)),
+  ).slice(0, 50);
+}
+
+function mapWorkspaceAccessDoc(docId: string, d: Record<string, unknown>): WorkspaceAccessRecord {
+  return {
+    id: docId,
+    ownerUid: String(d.ownerUid ?? ''),
+    memberUid: String(d.memberUid ?? ''),
+    memberEmail: String(d.memberEmail ?? '').toLowerCase(),
+    memberName: String(d.memberName ?? ''),
+    status: d.status === 'revoked' ? 'revoked' : 'active',
+    allowedTreeIds: toNumberList(d.allowedTreeIds),
+    editorTreeIds: toNumberList(d.editorTreeIds),
+    adminTreeIds: toNumberList(d.adminTreeIds),
+  };
+}
+
+function mapTreeEmailGrantDoc(docId: string, d: Record<string, unknown>): TreeEmailGrantRecord {
+  return {
+    docId,
+    id: Number(d.id) || 0,
+    ownerUid: String(d.ownerUid ?? ''),
+    familyTreeId: Number(d.familyTreeId) || 0,
+    memberEmail: String(d.memberEmail ?? '').toLowerCase(),
+    role: d.role === 'admin' || d.role === 'editor' ? d.role : 'viewer',
+    status: d.status === 'revoked' ? 'revoked' : 'active',
+  };
+}
+
+function deriveRoleFromAccess(access: WorkspaceAccessRecord, treeId: number): TreeRole | null {
+  if (access.status !== 'active' || !access.allowedTreeIds.includes(treeId)) return null;
+  if (access.adminTreeIds.includes(treeId)) return 'admin';
+  if (access.editorTreeIds.includes(treeId)) return 'editor';
+  return 'viewer';
+}
+
+function roleRank(role: TreeRole | null): number {
+  if (role === 'owner') return 4;
+  if (role === 'admin') return 3;
+  if (role === 'editor') return 2;
+  if (role === 'viewer') return 1;
+  return 0;
+}
+
+function applyRoleToLists(
+  prev: { allowedTreeIds: number[]; editorTreeIds: number[]; adminTreeIds: number[] },
+  treeId: number,
+  role: 'admin' | 'editor' | 'viewer' | null,
+): {
+  allowedTreeIds: number[];
+  editorTreeIds: number[];
+  adminTreeIds: number[];
+  status: 'active' | 'revoked';
+} {
+  const allowed = prev.allowedTreeIds.filter((id) => id !== treeId);
+  const editor = prev.editorTreeIds.filter((id) => id !== treeId);
+  const admin = prev.adminTreeIds.filter((id) => id !== treeId);
+
+  if (role) {
+    allowed.push(treeId);
+    if (role === 'editor' || role === 'admin') editor.push(treeId);
+    if (role === 'admin') admin.push(treeId);
+  }
+
+  const dedupe = (arr: number[]) => Array.from(new Set(arr)).slice(0, 50);
+  const nextAllowed = dedupe(allowed);
+  const nextEditor = dedupe(editor).filter((id) => nextAllowed.includes(id));
+  const nextAdmin = dedupe(admin).filter((id) => nextEditor.includes(id));
+
+  return {
+    allowedTreeIds: nextAllowed,
+    editorTreeIds: nextEditor,
+    adminTreeIds: nextAdmin,
+    status: nextAllowed.length > 0 ? 'active' : 'revoked',
+  };
+}
+
+async function upsertOwnerWorkspaceAccess(
+  ownerUid: string,
+  memberUid: string,
+  memberEmail: string,
+  memberName: string,
+  treeId: number,
+  role: 'admin' | 'editor' | 'viewer' | null,
+): Promise<void> {
+  if (!memberUid || memberUid === ownerUid) return;
+  const accessId = `${ownerUid}_${memberUid}`;
+  const ref = doc(db, 'workspaceAccess', accessId);
+  const cleanEmail = clamp(memberEmail, 200).toLowerCase();
+  const cleanName = clamp(memberName, 120) || cleanEmail || 'Anggota Keluarga';
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const existing = mapWorkspaceAccessDoc(accessId, snap.data() as Record<string, unknown>);
+      const next = applyRoleToLists(existing, treeId, role);
+      await updateDoc(ref, {
+        memberName: cleanName,
+        status: next.status,
+        allowedTreeIds: next.allowedTreeIds,
+        editorTreeIds: next.editorTreeIds,
+        adminTreeIds: next.adminTreeIds,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (role) {
+      const next = applyRoleToLists(
+        { allowedTreeIds: [], editorTreeIds: [], adminTreeIds: [] },
+        treeId,
+        role,
+      );
+      await setDoc(ref, {
+        ownerUid,
+        memberUid,
+        memberEmail: cleanEmail,
+        memberName: cleanName,
+        status: 'active',
+        allowedTreeIds: next.allowedTreeIds,
+        editorTreeIds: next.editorTreeIds,
+        adminTreeIds: next.adminTreeIds,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `workspaceAccess/${accessId}`);
+  }
+}
+
+async function upsertTreeEmailGrant(
+  ownerUid: string,
+  familyTreeId: number,
+  email: string,
+  role: 'admin' | 'editor' | 'viewer',
+  status: 'active' | 'revoked',
+): Promise<void> {
+  const emailLower = clamp(email, 200).toLowerCase();
+  if (!emailLower || !emailLower.includes('@')) return;
+  const grantId = emailGrantDocId(ownerUid, familyTreeId, emailLower);
+  const ref = doc(db, 'treeEmailGrants', grantId);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        role,
+        status,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (status === 'active') {
+      await setDoc(ref, {
+        id: nextNumericId(),
+        ownerUid,
+        familyTreeId,
+        memberEmail: emailLower,
+        role,
+        status: 'active',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `treeEmailGrants/${grantId}`);
+  }
+}
+
+async function syncOwnerWorkspaceAccessByEmail(
+  ownerUid: string,
+  email: string,
+  treeId: number,
+  role: 'admin' | 'editor' | 'viewer' | null,
+  knownMemberUid?: string | null,
+  fallbackName?: string | null,
+): Promise<void> {
+  const emailLower = clamp(email, 200).toLowerCase();
+  if (knownMemberUid && knownMemberUid !== ownerUid) {
+    await upsertOwnerWorkspaceAccess(
+      ownerUid,
+      knownMemberUid,
+      emailLower,
+      fallbackName || emailLower,
+      treeId,
+      role,
+    );
+    return;
+  }
+  if (!emailLower) return;
+  try {
+    const q = query(
+      collection(db, 'workspaceAccess'),
+      where('ownerUid', '==', ownerUid),
+      limit(200),
+    );
+    const snap = await getDocs(q);
+    for (const d of snap.docs) {
+      const rec = mapWorkspaceAccessDoc(d.id, d.data() as Record<string, unknown>);
+      if (rec.memberEmail === emailLower) {
+        await upsertOwnerWorkspaceAccess(
+          ownerUid,
+          rec.memberUid,
+          rec.memberEmail,
+          fallbackName || rec.memberName,
+          treeId,
+          role,
+        );
+      }
+    }
+  } catch {
+    // Non-blocking fallback when member has not claimed access yet
+  }
+}
+
+async function backfillOwnerEmailGrants(
+  ownerUid: string,
+  collaborators: TreeCollaborator[],
+): Promise<void> {
+  const activeCollabs = collaborators.filter(
+    (c) => c.status === 'active' && c.role !== 'owner' && (c.userEmail || c.invitedEmail),
+  );
+  for (const c of activeCollabs) {
+    const emailLower = (c.userEmail || c.invitedEmail || '').trim().toLowerCase();
+    if (!emailLower || !emailLower.includes('@')) continue;
+    const validRole: 'admin' | 'editor' | 'viewer' =
+      c.role === 'admin' || c.role === 'editor' ? c.role : 'viewer';
+    const grantId = emailGrantDocId(ownerUid, c.familyTreeId, emailLower);
+    try {
+      const ref = doc(db, 'treeEmailGrants', grantId);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          id: nextNumericId(),
+          ownerUid,
+          familyTreeId: c.familyTreeId,
+          memberEmail: emailLower,
+          role: validRole,
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Non-blocking background sync
+    }
+  }
+}
+
+async function syncMySharedAccess(
+  uid: string,
+  profile: UserProfile,
+): Promise<WorkspaceAccessRecord[]> {
+  const emailLower = clamp(profile.email, 200).toLowerCase();
+  const cleanName = clamp(profile.name, 120) || emailLower || 'Anggota Keluarga';
+
+  const [existingAccessList, myRequests, myEmailGrants] = await Promise.all([
+    getDocs(query(collection(db, 'workspaceAccess'), where('memberUid', '==', uid), limit(100)))
+      .then((snap) =>
+        snap.docs.map((d) => mapWorkspaceAccessDoc(d.id, d.data() as Record<string, unknown>)),
+      )
+      .catch(() => [] as WorkspaceAccessRecord[]),
+    getDocs(query(collection(db, 'accessRequests'), where('requesterUid', '==', uid), limit(200)))
+      .then((snap) => snap.docs.map((d) => mapAccessRequestDoc(d.data() as Record<string, unknown>)))
+      .catch(() => [] as AccessRequest[]),
+    emailLower
+      ? getDocs(
+          query(
+            collection(db, 'treeEmailGrants'),
+            where('memberEmail', '==', emailLower),
+            limit(100),
+          ),
+        )
+          .then((snap) =>
+            snap.docs.map((d) => mapTreeEmailGrantDoc(d.id, d.data() as Record<string, unknown>)),
+          )
+          .catch(() => [] as TreeEmailGrantRecord[])
+      : Promise.resolve([] as TreeEmailGrantRecord[]),
+  ]);
+
+  const accessByOwner = new Map<string, WorkspaceAccessRecord>();
+  for (const rec of existingAccessList) {
+    accessByOwner.set(rec.ownerUid, rec);
+  }
+
+  // 1. Claim any active email-based grants not yet reflected in workspaceAccess
+  for (const g of myEmailGrants) {
+    if (g.status !== 'active' || !g.ownerUid || g.ownerUid === uid || g.familyTreeId <= 0) {
+      continue;
+    }
+    const existing = accessByOwner.get(g.ownerUid);
+    const accessId = `${g.ownerUid}_${uid}`;
+    const ref = doc(db, 'workspaceAccess', accessId);
+
+    if (!existing) {
+      const next = applyRoleToLists(
+        { allowedTreeIds: [], editorTreeIds: [], adminTreeIds: [] },
+        g.familyTreeId,
+        g.role,
+      );
+      try {
+        await setDoc(ref, {
+          ownerUid: g.ownerUid,
+          memberUid: uid,
+          memberEmail: emailLower,
+          memberName: cleanName,
+          status: 'active',
+          allowedTreeIds: next.allowedTreeIds,
+          editorTreeIds: next.editorTreeIds,
+          adminTreeIds: next.adminTreeIds,
+          sourceEmailGrantId: g.docId,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        accessByOwner.set(g.ownerUid, {
+          id: accessId,
+          ownerUid: g.ownerUid,
+          memberUid: uid,
+          memberEmail: emailLower,
+          memberName: cleanName,
+          status: 'active',
+          allowedTreeIds: next.allowedTreeIds,
+          editorTreeIds: next.editorTreeIds,
+          adminTreeIds: next.adminTreeIds,
+        });
+      } catch {
+        // Non-blocking: continue checking remaining grants
+      }
+    } else {
+      const currentRole = deriveRoleFromAccess(existing, g.familyTreeId);
+      if (existing.status !== 'active' || roleRank(currentRole) < roleRank(g.role)) {
+        const nextAllowed = Array.from(new Set([...existing.allowedTreeIds, g.familyTreeId])).slice(
+          0,
+          50,
+        );
+        const nextEditor =
+          g.role === 'editor' || g.role === 'admin'
+            ? Array.from(new Set([...existing.editorTreeIds, g.familyTreeId])).slice(0, 50)
+            : existing.editorTreeIds;
+        const nextAdmin =
+          g.role === 'admin'
+            ? Array.from(new Set([...existing.adminTreeIds, g.familyTreeId])).slice(0, 50)
+            : existing.adminTreeIds;
+        try {
+          await updateDoc(ref, {
+            memberName: cleanName,
+            status: 'active',
+            allowedTreeIds: nextAllowed,
+            editorTreeIds: nextEditor,
+            adminTreeIds: nextAdmin,
+            sourceEmailGrantId: g.docId,
+            updatedAt: serverTimestamp(),
+          });
+          accessByOwner.set(g.ownerUid, {
+            ...existing,
+            memberName: cleanName,
+            status: 'active',
+            allowedTreeIds: nextAllowed,
+            editorTreeIds: nextEditor,
+            adminTreeIds: nextAdmin,
+          });
+        } catch {
+          // Non-blocking
+        }
+      }
+    }
+  }
+
+  // 2. Auto-claim legacy approved accessRequests for users approved before workspaceAccess existed
+  const approvedRequests = myRequests.filter(
+    (r) => r.status === 'approved' && r.targetOwnerUid && r.targetOwnerUid !== uid,
+  );
+  for (const req of approvedRequests) {
+    if (accessByOwner.has(req.targetOwnerUid)) continue;
+    const finalRole: 'admin' | 'editor' | 'viewer' = req.approvedRole ?? req.requestedRole;
+    const accessId = `${req.targetOwnerUid}_${uid}`;
+    const ref = doc(db, 'workspaceAccess', accessId);
+    const next = applyRoleToLists(
+      { allowedTreeIds: [], editorTreeIds: [], adminTreeIds: [] },
+      req.familyTreeId,
+      finalRole,
+    );
+    try {
+      await setDoc(ref, {
+        ownerUid: req.targetOwnerUid,
+        memberUid: uid,
+        memberEmail: emailLower,
+        memberName: cleanName,
+        status: 'active',
+        allowedTreeIds: next.allowedTreeIds,
+        editorTreeIds: next.editorTreeIds,
+        adminTreeIds: next.adminTreeIds,
+        sourceRequestId: String(req.id),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      accessByOwner.set(req.targetOwnerUid, {
+        id: accessId,
+        ownerUid: req.targetOwnerUid,
+        memberUid: uid,
+        memberEmail: emailLower,
+        memberName: cleanName,
+        status: 'active',
+        allowedTreeIds: next.allowedTreeIds,
+        editorTreeIds: next.editorTreeIds,
+        adminTreeIds: next.adminTreeIds,
+      });
+    } catch {
+      // Non-blocking
+    }
+  }
+
+  return Array.from(accessByOwner.values()).filter(
+    (a) => a.status === 'active' && a.allowedTreeIds.length > 0,
+  );
+}
+
+async function resolveTreeContext(
+  treeId: number,
+): Promise<{ currentUid: string; profile: UserProfile; targetOwnerUid: string; role: TreeRole }> {
+  const { uid, profile } = await ensureUserDoc();
+  const cached = treeContextCache.get(treeId);
+  if (cached) {
+    return {
+      currentUid: uid,
+      profile,
+      targetOwnerUid: cached.ownerUid,
+      role: cached.role,
+    };
+  }
+
+  // Check own tree first
+  try {
+    const ownSnap = await getDoc(doc(db, 'users', uid, 'trees', String(treeId)));
+    if (ownSnap.exists()) {
+      treeContextCache.set(treeId, { ownerUid: uid, role: 'owner' });
+      return { currentUid: uid, profile, targetOwnerUid: uid, role: 'owner' };
+    }
+  } catch {
+    // Fall through to shared access lookup
+  }
+
+  // Check shared workspaceAccess
+  const sharedAccesses = await syncMySharedAccess(uid, profile);
+  for (const access of sharedAccesses) {
+    const role = deriveRoleFromAccess(access, treeId);
+    if (role) {
+      treeContextCache.set(treeId, { ownerUid: access.ownerUid, role });
+      return { currentUid: uid, profile, targetOwnerUid: access.ownerUid, role };
+    }
+  }
+
+  return { currentUid: uid, profile, targetOwnerUid: uid, role: 'owner' };
+}
+
+async function listScopedTreeSubcollection<T extends { familyTreeId?: number | null }>(
+  currentUid: string,
+  targetOwnerUid: string,
+  treeId: number,
+  subcollection: string,
+  mapper: (data: Record<string, unknown>) => T,
+): Promise<T[]> {
+  if (targetOwnerUid === currentUid) {
+    const all = await listSubcollection(currentUid, subcollection, mapper);
+    return all.filter((item) => item.familyTreeId === treeId);
+  }
+  return listTreeSubcollection(targetOwnerUid, treeId, subcollection, mapper);
+}
+
 interface RawTreeDoc {
   id: number;
   ownerId: number;
+  ownerUid: string;
   name: string;
   description: string;
   visibility: TreeVisibility;
@@ -223,6 +757,7 @@ function mapTreeDoc(d: Record<string, unknown>): RawTreeDoc {
   return {
     id: Number(d.id),
     ownerId: 1,
+    ownerUid: String(d.ownerUid ?? ''),
     name: String(d.name ?? ''),
     description: String(d.description ?? ''),
     visibility: (d.visibility as TreeVisibility) || 'private',
@@ -300,6 +835,7 @@ function mapCollaboratorDoc(d: Record<string, unknown>): TreeCollaborator {
     id: Number(d.id),
     familyTreeId: Number(d.familyTreeId),
     userId: d.role === 'owner' ? 1 : null,
+    memberUid: toNullableStr(d.memberUid),
     userName: toNullableStr(d.userName),
     userEmail: toNullableStr(d.userEmail),
     invitedEmail: toNullableStr(d.invitedEmail),
@@ -452,6 +988,7 @@ function buildTreeSummary(
   tree: RawTreeDoc,
   allMembers: FamilyMember[],
   allRelationships: FamilyRelationship[],
+  role: TreeRole = 'owner',
 ): FamilyTreeSummary {
   const activeMembers = allMembers.filter((m) => m.familyTreeId === tree.id && !m.archivedAt);
   const rels = allRelationships.filter((r) => r.familyTreeId === tree.id);
@@ -467,7 +1004,7 @@ function buildTreeSummary(
 
   return {
     ...tree,
-    role: 'owner',
+    role,
     memberCount: activeMembers.length,
     livingCount,
     completeCount,
@@ -888,6 +1425,7 @@ export const firestoreStore = {
         listSubcollection(uid, 'trees', mapTreeDoc),
         listSubcollection(uid, 'members', mapMemberDoc),
         listSubcollection(uid, 'relationships', mapRelationshipDoc),
+        listSubcollection(uid, 'collaborators', mapCollaboratorDoc),
         listSubcollection(uid, 'arisanGroups', mapArisanGroupDoc),
         listSubcollection(uid, 'arisanMembers', mapArisanMemberDoc),
         listSubcollection(uid, 'arisanPeriods', mapArisanPeriodDoc),
@@ -896,17 +1434,23 @@ export const firestoreStore = {
         listSubcollection(uid, 'auditLogs', mapAuditLogDoc),
       ]);
 
+    const [ownResults, sharedAccesses] = await Promise.all([
+      fetchAll(),
+      syncMySharedAccess(uid, profile),
+    ]);
+
     let [
       trees,
       members,
       relationships,
+      collaborators,
       arisanGroups,
       arisanMembers,
       arisanPeriods,
       arisanPayments,
       arisanTransactions,
       auditLogs,
-    ] = await fetchAll();
+    ] = ownResults;
 
     // Automatically rescue any unsynced pre-existing browser localStorage records into Firestore once
     try {
@@ -916,6 +1460,7 @@ export const firestoreStore = {
           trees,
           members,
           relationships,
+          collaborators,
           arisanGroups,
           arisanMembers,
           arisanPeriods,
@@ -928,10 +1473,82 @@ export const firestoreStore = {
       // Non-blocking: local migration will retry on next bootstrap if needed
     }
 
-    const activeTrees = trees
+    // Backfill email grants for any pre-existing active collaborators owned by this user
+    if (collaborators.some((c) => c.status === 'active' && c.role !== 'owner')) {
+      backfillOwnerEmailGrants(uid, collaborators).catch(() => undefined);
+    }
+
+    treeContextCache.clear();
+    const ownedTreeIds = new Set<number>();
+    const activeOwnedSummaries = trees
       .filter((t) => !t.archivedAt)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .map((t) => buildTreeSummary(t, members, relationships));
+      .map((t) => {
+        ownedTreeIds.add(t.id);
+        treeContextCache.set(t.id, { ownerUid: uid, role: 'owner' });
+        return buildTreeSummary({ ...t, ownerUid: t.ownerUid || uid }, members, relationships, 'owner');
+      });
+
+    // Load all shared family trees where this user has been approved
+    const sharedTreeSummaries: FamilyTreeSummary[] = [];
+    const sharedAuditLogs: AuditLogEntry[] = [];
+    const seenSharedTreeIds = new Set<number>();
+
+    const sharedFetchTasks: Array<Promise<void>> = [];
+    for (const access of sharedAccesses) {
+      for (const sharedTreeId of access.allowedTreeIds) {
+        if (ownedTreeIds.has(sharedTreeId) || seenSharedTreeIds.has(sharedTreeId)) continue;
+        seenSharedTreeIds.add(sharedTreeId);
+        const role = deriveRoleFromAccess(access, sharedTreeId);
+        if (!role) continue;
+
+        sharedFetchTasks.push(
+          (async () => {
+            try {
+              const treeSnap = await getDoc(
+                doc(db, 'users', access.ownerUid, 'trees', String(sharedTreeId)),
+              );
+              if (!treeSnap.exists()) return;
+              const rawTree = mapTreeDoc(treeSnap.data() as Record<string, unknown>);
+              if (rawTree.archivedAt) return;
+
+              const [sMembers, sRels, sLogs] = await Promise.all([
+                listTreeSubcollection(access.ownerUid, sharedTreeId, 'members', mapMemberDoc),
+                listTreeSubcollection(
+                  access.ownerUid,
+                  sharedTreeId,
+                  'relationships',
+                  mapRelationshipDoc,
+                ),
+                listTreeSubcollection(access.ownerUid, sharedTreeId, 'auditLogs', mapAuditLogDoc).catch(
+                  () => [] as AuditLogEntry[],
+                ),
+              ]);
+
+              treeContextCache.set(sharedTreeId, { ownerUid: access.ownerUid, role });
+              sharedTreeSummaries.push(
+                buildTreeSummary(
+                  { ...rawTree, ownerUid: rawTree.ownerUid || access.ownerUid },
+                  sMembers,
+                  sRels,
+                  role,
+                ),
+              );
+              sharedAuditLogs.push(...sLogs);
+            } catch {
+              // Skip inaccessible or archived shared tree without breaking bootstrap
+            }
+          })(),
+        );
+      }
+    }
+
+    if (sharedFetchTasks.length > 0) {
+      await Promise.all(sharedFetchTasks);
+    }
+
+    const activeTrees = [...activeOwnedSummaries, ...sharedTreeSummaries].sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt),
+    );
 
     const groupsSummary = arisanGroups
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -939,7 +1556,7 @@ export const firestoreStore = {
         buildArisanSummary(g, trees, arisanMembers, arisanPeriods, arisanPayments, arisanTransactions),
       );
 
-    const recentActivity = auditLogs
+    const recentActivity = [...auditLogs, ...sharedAuditLogs]
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, 25);
 
@@ -1034,9 +1651,12 @@ export const firestoreStore = {
       summary: `Membuat pohon keluarga "${name}"`,
     });
 
+    treeContextCache.set(id, { ownerUid: uid, role: 'owner' });
+
     const summary: FamilyTreeSummary = {
       id,
       ownerId: 1,
+      ownerUid: uid,
       name,
       description,
       visibility,
@@ -1055,11 +1675,13 @@ export const firestoreStore = {
   },
 
   async getTreeDetail(treeId: number): Promise<TreeDetailPayload> {
-    const { uid } = await ensureUserDoc();
-    const treePath = `users/${uid}/trees/${treeId}`;
+    const { currentUid, targetOwnerUid, role } = await resolveTreeContext(treeId);
+    const isOwner = targetOwnerUid === currentUid;
+    const canViewCollaborators = isOwner || role === 'admin';
+    const treePath = `users/${targetOwnerUid}/trees/${treeId}`;
     let treeSnap;
     try {
-      treeSnap = await getDoc(doc(db, 'users', uid, 'trees', String(treeId)));
+      treeSnap = await getDoc(doc(db, 'users', targetOwnerUid, 'trees', String(treeId)));
     } catch (err) {
       handleFirestoreError(err, OperationType.GET, treePath);
     }
@@ -1069,52 +1691,65 @@ export const firestoreStore = {
     const rawTree = mapTreeDoc(treeSnap.data() as Record<string, unknown>);
 
     const [
-      allMembers,
-      allRelationships,
-      allStories,
-      allCollaborators,
-      allAuditLogs,
+      scopedMembers,
+      scopedRelationships,
+      scopedStories,
+      scopedCollaborators,
+      scopedAuditLogs,
       incomingRequests,
     ] = await Promise.all([
-      listSubcollection(uid, 'members', mapMemberDoc),
-      listSubcollection(uid, 'relationships', mapRelationshipDoc),
-      listSubcollection(uid, 'stories', mapStoryDoc),
-      listSubcollection(uid, 'collaborators', mapCollaboratorDoc),
-      listSubcollection(uid, 'auditLogs', mapAuditLogDoc),
-      (async () => {
-        try {
-          const reqQ = query(
-            collection(db, 'accessRequests'),
-            where('targetOwnerUid', '==', uid),
-            limit(200),
-          );
-          const snap = await getDocs(reqQ);
-          return snap.docs.map((d) => mapAccessRequestDoc(d.data() as Record<string, unknown>));
-        } catch (err) {
-          handleFirestoreError(err, OperationType.LIST, 'accessRequests');
-        }
-      })(),
+      listScopedTreeSubcollection(currentUid, targetOwnerUid, treeId, 'members', mapMemberDoc),
+      listScopedTreeSubcollection(
+        currentUid,
+        targetOwnerUid,
+        treeId,
+        'relationships',
+        mapRelationshipDoc,
+      ),
+      listScopedTreeSubcollection(currentUid, targetOwnerUid, treeId, 'stories', mapStoryDoc),
+      canViewCollaborators
+        ? listScopedTreeSubcollection(
+            currentUid,
+            targetOwnerUid,
+            treeId,
+            'collaborators',
+            mapCollaboratorDoc,
+          )
+        : Promise.resolve([] as TreeCollaborator[]),
+      listScopedTreeSubcollection(currentUid, targetOwnerUid, treeId, 'auditLogs', mapAuditLogDoc),
+      isOwner
+        ? (async () => {
+            try {
+              const reqQ = query(
+                collection(db, 'accessRequests'),
+                where('targetOwnerUid', '==', currentUid),
+                limit(200),
+              );
+              const snap = await getDocs(reqQ);
+              return snap.docs.map((d) => mapAccessRequestDoc(d.data() as Record<string, unknown>));
+            } catch (err) {
+              handleFirestoreError(err, OperationType.LIST, 'accessRequests');
+            }
+          })()
+        : Promise.resolve([] as AccessRequest[]),
     ]);
 
-    const members = allMembers
-      .filter((m) => m.familyTreeId === treeId)
-      .sort((a, b) => a.fullName.localeCompare(b.fullName));
-    const relationships = allRelationships.filter((r) => r.familyTreeId === treeId);
-    const stories = allStories
-      .filter((s) => s.familyTreeId === treeId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    const collaborators = allCollaborators
-      .filter((c) => c.familyTreeId === treeId)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const members = scopedMembers.sort((a, b) => a.fullName.localeCompare(b.fullName));
+    const relationships = scopedRelationships;
+    const stories = scopedStories.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const collaborators = scopedCollaborators.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const accessRequests = incomingRequests
       .filter((r) => r.familyTreeId === treeId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    const auditLogs = allAuditLogs
-      .filter((l) => l.familyTreeId === treeId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const auditLogs = scopedAuditLogs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
     return {
-      tree: buildTreeSummary(rawTree, members, relationships),
+      tree: buildTreeSummary(
+        { ...rawTree, ownerUid: rawTree.ownerUid || targetOwnerUid },
+        members,
+        relationships,
+        role,
+      ),
       members,
       relationships,
       stories,
@@ -1135,9 +1770,12 @@ export const firestoreStore = {
       shareExpiryDays?: number | null;
     },
   ) {
-    const { uid, profile } = await ensureUserDoc();
-    const path = `users/${uid}/trees/${treeId}`;
-    const treeRef = doc(db, 'users', uid, 'trees', String(treeId));
+    const { currentUid, profile, targetOwnerUid, role } = await resolveTreeContext(treeId);
+    if (role !== 'owner' && role !== 'admin') {
+      throw new Error('Hanya Owner atau Admin yang dapat mengubah pengaturan pohon.');
+    }
+    const path = `users/${targetOwnerUid}/trees/${treeId}`;
+    const treeRef = doc(db, 'users', targetOwnerUid, 'trees', String(treeId));
 
     let snap;
     try {
@@ -1204,7 +1842,7 @@ export const firestoreStore = {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
 
-    await writeAudit(uid, profile.name, {
+    await writeAudit(targetOwnerUid, profile.name, {
       familyTreeId: treeId,
       arisanGroupId: null,
       action: 'UPDATE_TREE',
@@ -1214,12 +1852,19 @@ export const firestoreStore = {
     });
 
     const [allMembers, allRelationships] = await Promise.all([
-      listSubcollection(uid, 'members', mapMemberDoc),
-      listSubcollection(uid, 'relationships', mapRelationshipDoc),
+      listScopedTreeSubcollection(currentUid, targetOwnerUid, treeId, 'members', mapMemberDoc),
+      listScopedTreeSubcollection(
+        currentUid,
+        targetOwnerUid,
+        treeId,
+        'relationships',
+        mapRelationshipDoc,
+      ),
     ]);
 
     const updatedRaw: RawTreeDoc = {
       ...existing,
+      ownerUid: existing.ownerUid || targetOwnerUid,
       name: nextName,
       description: nextDesc,
       visibility: nextVis,
@@ -1227,21 +1872,24 @@ export const firestoreStore = {
       shareExpiresAt: nextShareExpires || null,
       updatedAt: new Date().toISOString(),
     };
-    return { tree: buildTreeSummary(updatedRaw, allMembers, allRelationships) };
+    return { tree: buildTreeSummary(updatedRaw, allMembers, allRelationships, role) };
   },
 
   async archiveTree(treeId: number) {
-    const { uid, profile } = await ensureUserDoc();
-    const path = `users/${uid}/trees/${treeId}`;
+    const { profile, targetOwnerUid, role } = await resolveTreeContext(treeId);
+    if (role !== 'owner') {
+      throw new Error('Hanya Owner pohon keluarga yang dapat mengarsipkan pohon secara menyeluruh.');
+    }
+    const path = `users/${targetOwnerUid}/trees/${treeId}`;
     try {
-      await updateDoc(doc(db, 'users', uid, 'trees', String(treeId)), {
+      await updateDoc(doc(db, 'users', targetOwnerUid, 'trees', String(treeId)), {
         archivedAt: new Date().toISOString(),
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
-    await writeAudit(uid, profile.name, {
+    await writeAudit(targetOwnerUid, profile.name, {
       familyTreeId: treeId,
       arisanGroupId: null,
       action: 'ARCHIVE_TREE',
@@ -1253,7 +1901,10 @@ export const firestoreStore = {
   },
 
   async createMember(treeId: number, payload: Record<string, unknown>) {
-    const { uid, profile } = await ensureUserDoc();
+    const { profile, targetOwnerUid, role } = await resolveTreeContext(treeId);
+    if (role === 'viewer') {
+      throw new Error('Peran Viewer hanya memiliki akses baca dan tidak dapat menambah anggota.');
+    }
     const fullName = clamp(payload.fullName, 160);
     if (!fullName) throw new Error('Nama lengkap wajib diisi.');
     const birthDate = clamp(payload.birthDate, 32);
@@ -1279,7 +1930,7 @@ export const firestoreStore = {
 
     const docData = {
       id,
-      ownerUid: uid,
+      ownerUid: targetOwnerUid,
       familyTreeId: treeId,
       fullName,
       nickname: clamp(payload.nickname, 80),
@@ -1304,14 +1955,14 @@ export const firestoreStore = {
       updatedAt: serverTimestamp(),
     };
 
-    const path = `users/${uid}/members/${id}`;
+    const path = `users/${targetOwnerUid}/members/${id}`;
     try {
-      await setDoc(doc(db, 'users', uid, 'members', String(id)), docData);
+      await setDoc(doc(db, 'users', targetOwnerUid, 'members', String(id)), docData);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path);
     }
 
-    await writeAudit(uid, profile.name, {
+    await writeAudit(targetOwnerUid, profile.name, {
       familyTreeId: treeId,
       arisanGroupId: null,
       action: 'CREATE_MEMBER',
@@ -1349,9 +2000,12 @@ export const firestoreStore = {
   },
 
   async updateMember(treeId: number, memberId: number, payload: Record<string, unknown>) {
-    const { uid, profile } = await ensureUserDoc();
-    const path = `users/${uid}/members/${memberId}`;
-    const ref = doc(db, 'users', uid, 'members', String(memberId));
+    const { profile, targetOwnerUid, role } = await resolveTreeContext(treeId);
+    if (role === 'viewer') {
+      throw new Error('Peran Viewer hanya memiliki akses baca dan tidak dapat mengubah anggota.');
+    }
+    const path = `users/${targetOwnerUid}/members/${memberId}`;
+    const ref = doc(db, 'users', targetOwnerUid, 'members', String(memberId));
 
     let snap;
     try {
@@ -1420,7 +2074,7 @@ export const firestoreStore = {
     }
 
     const updatedName = String(updates.fullName ?? existing.fullName);
-    await writeAudit(uid, profile.name, {
+    await writeAudit(targetOwnerUid, profile.name, {
       familyTreeId: treeId,
       arisanGroupId: null,
       action: 'UPDATE_MEMBER',
@@ -1439,9 +2093,12 @@ export const firestoreStore = {
   },
 
   async archiveMember(treeId: number, memberId: number, archive: boolean) {
-    const { uid, profile } = await ensureUserDoc();
-    const path = `users/${uid}/members/${memberId}`;
-    const ref = doc(db, 'users', uid, 'members', String(memberId));
+    const { profile, targetOwnerUid, role } = await resolveTreeContext(treeId);
+    if (role === 'viewer') {
+      throw new Error('Peran Viewer hanya memiliki akses baca dan tidak dapat mengarsipkan anggota.');
+    }
+    const path = `users/${targetOwnerUid}/members/${memberId}`;
+    const ref = doc(db, 'users', targetOwnerUid, 'members', String(memberId));
 
     let snap;
     try {
@@ -1462,7 +2119,7 @@ export const firestoreStore = {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
 
-    await writeAudit(uid, profile.name, {
+    await writeAudit(targetOwnerUid, profile.name, {
       familyTreeId: treeId,
       arisanGroupId: null,
       action: archive ? 'ARCHIVE_MEMBER' : 'RESTORE_MEMBER',
@@ -1498,14 +2155,21 @@ export const firestoreStore = {
       notes?: string;
     },
   ) {
-    const { uid, profile } = await ensureUserDoc();
+    const { currentUid, profile, targetOwnerUid, role } = await resolveTreeContext(treeId);
+    if (role === 'viewer') {
+      throw new Error('Peran Viewer hanya memiliki akses baca dan tidak dapat menambah relasi.');
+    }
     const { fromMemberId, toMemberId, relationshipType } = payload;
     if (fromMemberId === toMemberId) {
       throw new Error('Seseorang tidak dapat dihubungkan dengan dirinya sendiri.');
     }
 
-    const existingRels = (await listSubcollection(uid, 'relationships', mapRelationshipDoc)).filter(
-      (r) => r.familyTreeId === treeId,
+    const existingRels = await listScopedTreeSubcollection(
+      currentUid,
+      targetOwnerUid,
+      treeId,
+      'relationships',
+      mapRelationshipDoc,
     );
 
     if (relationshipType === 'parent_child') {
@@ -1549,7 +2213,7 @@ export const firestoreStore = {
     const nowIso = new Date().toISOString();
     const docData = {
       id,
-      ownerUid: uid,
+      ownerUid: targetOwnerUid,
       familyTreeId: treeId,
       fromMemberId,
       toMemberId,
@@ -1562,14 +2226,14 @@ export const firestoreStore = {
       createdAt: serverTimestamp(),
     };
 
-    const path = `users/${uid}/relationships/${id}`;
+    const path = `users/${targetOwnerUid}/relationships/${id}`;
     try {
-      await setDoc(doc(db, 'users', uid, 'relationships', String(id)), docData);
+      await setDoc(doc(db, 'users', targetOwnerUid, 'relationships', String(id)), docData);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path);
     }
 
-    await writeAudit(uid, profile.name, {
+    await writeAudit(targetOwnerUid, profile.name, {
       familyTreeId: treeId,
       arisanGroupId: null,
       action: 'CREATE_RELATIONSHIP',
@@ -1595,14 +2259,17 @@ export const firestoreStore = {
   },
 
   async deleteRelationship(treeId: number, relId: number) {
-    const { uid, profile } = await ensureUserDoc();
-    const path = `users/${uid}/relationships/${relId}`;
+    const { profile, targetOwnerUid, role } = await resolveTreeContext(treeId);
+    if (role === 'viewer') {
+      throw new Error('Peran Viewer hanya memiliki akses baca dan tidak dapat menghapus relasi.');
+    }
+    const path = `users/${targetOwnerUid}/relationships/${relId}`;
     try {
-      await deleteDoc(doc(db, 'users', uid, 'relationships', String(relId)));
+      await deleteDoc(doc(db, 'users', targetOwnerUid, 'relationships', String(relId)));
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
-    await writeAudit(uid, profile.name, {
+    await writeAudit(targetOwnerUid, profile.name, {
       familyTreeId: treeId,
       arisanGroupId: null,
       action: 'DELETE_RELATIONSHIP',
@@ -1614,7 +2281,10 @@ export const firestoreStore = {
   },
 
   async createStory(treeId: number, payload: Record<string, unknown>) {
-    const { uid, profile } = await ensureUserDoc();
+    const { profile, targetOwnerUid, role } = await resolveTreeContext(treeId);
+    if (role === 'viewer') {
+      throw new Error('Peran Viewer hanya memiliki akses baca dan tidak dapat mengunggah galeri.');
+    }
     const title = clamp(payload.title, 160);
     if (!title) throw new Error('Judul cerita atau media wajib diisi.');
     const mediaUrl = String(payload.mediaUrl ?? '');
@@ -1635,7 +2305,7 @@ export const firestoreStore = {
 
     const docData: Record<string, unknown> = {
       id,
-      ownerUid: uid,
+      ownerUid: targetOwnerUid,
       familyTreeId: treeId,
       title,
       content: clamp(payload.content, 4000),
@@ -1650,14 +2320,14 @@ export const firestoreStore = {
     };
     if (memberId) docData.memberId = memberId;
 
-    const path = `users/${uid}/stories/${id}`;
+    const path = `users/${targetOwnerUid}/stories/${id}`;
     try {
-      await setDoc(doc(db, 'users', uid, 'stories', String(id)), docData);
+      await setDoc(doc(db, 'users', targetOwnerUid, 'stories', String(id)), docData);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path);
     }
 
-    await writeAudit(uid, profile.name, {
+    await writeAudit(targetOwnerUid, profile.name, {
       familyTreeId: treeId,
       arisanGroupId: null,
       action: 'CREATE_STORY',
@@ -1684,9 +2354,12 @@ export const firestoreStore = {
   },
 
   async toggleStoryHighlight(treeId: number, storyId: number, isHighlighted: boolean) {
-    const { uid, profile } = await ensureUserDoc();
-    const path = `users/${uid}/stories/${storyId}`;
-    const ref = doc(db, 'users', uid, 'stories', String(storyId));
+    const { profile, targetOwnerUid, role } = await resolveTreeContext(treeId);
+    if (role === 'viewer') {
+      throw new Error('Peran Viewer tidak dapat mengubah highlight galeri.');
+    }
+    const path = `users/${targetOwnerUid}/stories/${storyId}`;
+    const ref = doc(db, 'users', targetOwnerUid, 'stories', String(storyId));
 
     let snap;
     try {
@@ -1709,7 +2382,7 @@ export const firestoreStore = {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
 
-    await writeAudit(uid, profile.name, {
+    await writeAudit(targetOwnerUid, profile.name, {
       familyTreeId: treeId,
       arisanGroupId: null,
       action: isHighlighted ? 'HIGHLIGHT_STORY' : 'UNHIGHLIGHT_STORY',
@@ -1722,14 +2395,17 @@ export const firestoreStore = {
   },
 
   async deleteStory(treeId: number, storyId: number) {
-    const { uid, profile } = await ensureUserDoc();
-    const path = `users/${uid}/stories/${storyId}`;
+    const { profile, targetOwnerUid, role } = await resolveTreeContext(treeId);
+    if (role === 'viewer') {
+      throw new Error('Peran Viewer tidak dapat menghapus cerita atau media.');
+    }
+    const path = `users/${targetOwnerUid}/stories/${storyId}`;
     try {
-      await deleteDoc(doc(db, 'users', uid, 'stories', String(storyId)));
+      await deleteDoc(doc(db, 'users', targetOwnerUid, 'stories', String(storyId)));
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
-    await writeAudit(uid, profile.name, {
+    await writeAudit(targetOwnerUid, profile.name, {
       familyTreeId: treeId,
       arisanGroupId: null,
       action: 'DELETE_STORY',
@@ -1751,17 +2427,24 @@ export const firestoreStore = {
       requestNote?: string;
     },
   ) {
-    const { uid, profile } = await ensureUserDoc();
+    const { currentUid, profile, targetOwnerUid, role: myRole } = await resolveTreeContext(treeId);
+    if (myRole !== 'owner' && myRole !== 'admin') {
+      throw new Error('Hanya Owner atau Admin yang dapat mengelola pengguna pohon.');
+    }
     const cleanEmail = clamp(email, 200).toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
       throw new Error('Alamat email Google yang valid wajib diisi.');
     }
-    const validRole: TreeRole =
+    const validRole: 'admin' | 'editor' | 'viewer' =
       role === 'admin' || role === 'editor' ? role : 'viewer';
 
-    const existingCollabs = (
-      await listSubcollection(uid, 'collaborators', mapCollaboratorDoc)
-    ).filter((c) => c.familyTreeId === treeId);
+    const existingCollabs = await listScopedTreeSubcollection(
+      currentUid,
+      targetOwnerUid,
+      treeId,
+      'collaborators',
+      mapCollaboratorDoc,
+    );
 
     const duplicate = existingCollabs.find(
       (c) =>
@@ -1789,7 +2472,7 @@ export const firestoreStore = {
 
     const docData: Record<string, unknown> = {
       id,
-      ownerUid: uid,
+      ownerUid: targetOwnerUid,
       familyTreeId: treeId,
       invitedEmail: cleanEmail,
       role: validRole,
@@ -1809,14 +2492,28 @@ export const firestoreStore = {
       docData.reviewNote = 'Diaktifkan langsung oleh Admin';
     }
 
-    const path = `users/${uid}/collaborators/${id}`;
+    const path = `users/${targetOwnerUid}/collaborators/${id}`;
     try {
-      await setDoc(doc(db, 'users', uid, 'collaborators', String(id)), docData);
+      await setDoc(doc(db, 'users', targetOwnerUid, 'collaborators', String(id)), docData);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path);
     }
 
-    await writeAudit(uid, profile.name, {
+    if (status === 'active') {
+      await upsertTreeEmailGrant(targetOwnerUid, treeId, cleanEmail, validRole, 'active');
+      if (currentUid === targetOwnerUid) {
+        await syncOwnerWorkspaceAccessByEmail(
+          targetOwnerUid,
+          cleanEmail,
+          treeId,
+          validRole,
+          null,
+          userName || cleanEmail,
+        );
+      }
+    }
+
+    await writeAudit(targetOwnerUid, profile.name, {
       familyTreeId: treeId,
       arisanGroupId: null,
       action:
@@ -1839,6 +2536,7 @@ export const firestoreStore = {
       id,
       familyTreeId: treeId,
       userId: null,
+      memberUid: null,
       userName: userName || null,
       userEmail: status === 'active' ? cleanEmail : null,
       invitedEmail: cleanEmail,
@@ -1866,9 +2564,12 @@ export const firestoreStore = {
       reviewNote?: string;
     },
   ) {
-    const { uid, profile } = await ensureUserDoc();
-    const path = `users/${uid}/collaborators/${collabId}`;
-    const ref = doc(db, 'users', uid, 'collaborators', String(collabId));
+    const { currentUid, profile, targetOwnerUid, role: myRole } = await resolveTreeContext(treeId);
+    if (myRole !== 'owner' && myRole !== 'admin') {
+      throw new Error('Hanya Owner atau Admin yang dapat memperbarui akses kolaborator.');
+    }
+    const path = `users/${targetOwnerUid}/collaborators/${collabId}`;
+    const ref = doc(db, 'users', targetOwnerUid, 'collaborators', String(collabId));
 
     let snap;
     try {
@@ -1886,7 +2587,7 @@ export const firestoreStore = {
     const reviewNote = clamp(payload.reviewNote, 300);
     const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
 
-    const validRole: TreeRole | undefined =
+    const validRole: 'admin' | 'editor' | 'viewer' | undefined =
       payload.role === 'admin' || payload.role === 'editor' || payload.role === 'viewer'
         ? payload.role
         : undefined;
@@ -1928,7 +2629,40 @@ export const firestoreStore = {
     }
 
     const label = existing.userName || existing.invitedEmail || `#${collabId}`;
-    const nextRole = (updates.role as TreeRole) ?? existing.role;
+    const nextRole: 'admin' | 'editor' | 'viewer' =
+      validRole ?? (existing.role === 'admin' || existing.role === 'editor' ? existing.role : 'viewer');
+    const nextStatus = (updates.status as CollaboratorStatus) ?? existing.status;
+    const collabEmail = (existing.userEmail || existing.invitedEmail || '').trim().toLowerCase();
+
+    // Synchronize cross-user access grants immediately
+    if (collabEmail) {
+      if (nextStatus === 'active') {
+        await upsertTreeEmailGrant(targetOwnerUid, treeId, collabEmail, nextRole, 'active');
+        if (currentUid === targetOwnerUid) {
+          await syncOwnerWorkspaceAccessByEmail(
+            targetOwnerUid,
+            collabEmail,
+            treeId,
+            nextRole,
+            existing.memberUid,
+            existing.userName || collabEmail,
+          );
+        }
+      } else if (nextStatus === 'revoked' || nextStatus === 'rejected') {
+        await upsertTreeEmailGrant(targetOwnerUid, treeId, collabEmail, nextRole, 'revoked');
+        if (currentUid === targetOwnerUid) {
+          await syncOwnerWorkspaceAccessByEmail(
+            targetOwnerUid,
+            collabEmail,
+            treeId,
+            null,
+            existing.memberUid,
+            existing.userName || collabEmail,
+          );
+        }
+      }
+    }
+
     const auditAction =
       action === 'approve'
         ? 'APPROVE_COLLABORATOR'
@@ -1951,7 +2685,7 @@ export const firestoreStore = {
               ? `Mencabut akses ${label}`
               : `Mengubah peran ${label} menjadi ${nextRole}`;
 
-    await writeAudit(uid, profile.name, {
+    await writeAudit(targetOwnerUid, profile.name, {
       familyTreeId: treeId,
       arisanGroupId: null,
       action: auditAction,
@@ -1964,7 +2698,7 @@ export const firestoreStore = {
       collaborator: {
         ...existing,
         role: nextRole,
-        status: (updates.status as CollaboratorStatus) ?? existing.status,
+        status: nextStatus,
         joinedAt: (updates.joinedAt as string) ?? existing.joinedAt,
         reviewedBy: (updates.reviewedBy as string) ?? existing.reviewedBy,
         reviewedAt: (updates.reviewedAt as string) ?? existing.reviewedAt,
@@ -2081,8 +2815,13 @@ export const firestoreStore = {
     }
     if (!snap.exists()) throw new Error('Permintaan akses tidak ditemukan.');
     const existing = mapAccessRequestDoc(snap.data() as Record<string, unknown>);
-    if (existing.targetOwnerUid !== uid) {
-      throw new Error('Hanya Owner/Admin pohon yang dapat menyetujui permintaan ini.');
+    const targetOwnerUid = existing.targetOwnerUid;
+    const isOwner = targetOwnerUid === uid;
+    if (!isOwner) {
+      const ctx = await resolveTreeContext(existing.familyTreeId);
+      if (ctx.targetOwnerUid !== targetOwnerUid || ctx.role !== 'admin') {
+        throw new Error('Hanya Owner/Admin pohon yang dapat menyetujui permintaan ini.');
+      }
     }
     if (existing.status !== 'pending_approval') {
       throw new Error('Permintaan akses ini sudah diproses sebelumnya.');
@@ -2119,9 +2858,13 @@ export const firestoreStore = {
     }
 
     if (payload.decision === 'approved') {
-      const existingCollabs = (
-        await listSubcollection(uid, 'collaborators', mapCollaboratorDoc)
-      ).filter((c) => c.familyTreeId === existing.familyTreeId);
+      const existingCollabs = await listScopedTreeSubcollection(
+        uid,
+        targetOwnerUid,
+        existing.familyTreeId,
+        'collaborators',
+        mapCollaboratorDoc,
+      );
       const emailLower = existing.requesterEmail.toLowerCase();
       const matched = existingCollabs.find(
         (c) =>
@@ -2130,9 +2873,10 @@ export const firestoreStore = {
       );
 
       if (matched && matched.role !== 'owner') {
-        const collabPath = `users/${uid}/collaborators/${matched.id}`;
+        const collabPath = `users/${targetOwnerUid}/collaborators/${matched.id}`;
         try {
-          await updateDoc(doc(db, 'users', uid, 'collaborators', String(matched.id)), {
+          await updateDoc(doc(db, 'users', targetOwnerUid, 'collaborators', String(matched.id)), {
+            memberUid: existing.requesterUid,
             role: finalRole,
             status: 'active',
             userName: clamp(existing.requesterName, 120),
@@ -2147,11 +2891,12 @@ export const firestoreStore = {
         }
       } else if (!matched) {
         const collabId = nextNumericId();
-        const collabPath = `users/${uid}/collaborators/${collabId}`;
+        const collabPath = `users/${targetOwnerUid}/collaborators/${collabId}`;
         const collabDoc: Record<string, unknown> = {
           id: collabId,
-          ownerUid: uid,
+          ownerUid: targetOwnerUid,
           familyTreeId: existing.familyTreeId,
+          memberUid: existing.requesterUid,
           userName: clamp(existing.requesterName, 120),
           userEmail: emailLower,
           invitedEmail: emailLower,
@@ -2169,14 +2914,33 @@ export const firestoreStore = {
           collabDoc.requestNote = clamp(existing.requestNote, 300);
         }
         try {
-          await setDoc(doc(db, 'users', uid, 'collaborators', String(collabId)), collabDoc);
+          await setDoc(doc(db, 'users', targetOwnerUid, 'collaborators', String(collabId)), collabDoc);
         } catch (err) {
           handleFirestoreError(err, OperationType.CREATE, collabPath);
         }
       }
+
+      // Immediately provision cross-user RBAC access so the approved user sees all family data right away
+      await upsertTreeEmailGrant(
+        targetOwnerUid,
+        existing.familyTreeId,
+        emailLower,
+        finalRole,
+        'active',
+      );
+      if (isOwner) {
+        await upsertOwnerWorkspaceAccess(
+          targetOwnerUid,
+          existing.requesterUid,
+          emailLower,
+          existing.requesterName,
+          existing.familyTreeId,
+          finalRole,
+        );
+      }
     }
 
-    await writeAudit(uid, profile.name, {
+    await writeAudit(targetOwnerUid, profile.name, {
       familyTreeId: existing.familyTreeId,
       arisanGroupId: null,
       action:

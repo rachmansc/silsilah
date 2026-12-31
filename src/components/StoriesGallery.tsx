@@ -9,7 +9,13 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { LayoutGroup, motion } from 'motion/react';
 import type { FamilyMember, FamilyStory, TreeRole } from '../types/domain.ts';
+import {
+  MagneticButton,
+  SPRING_SNAPPY,
+  SpotlightCard,
+} from './motion/MotionPrimitives.tsx';
 
 interface StoriesGalleryProps {
   role: TreeRole;
@@ -122,39 +128,52 @@ export function StoriesGallery({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 rounded-3xl bg-white p-4 sm:p-5 border border-blue-100 shadow-xs sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[#edf4ff] p-1">
-          {(
-            [
-              ['all', 'Semua'],
-              ['photo', 'Foto'],
-              ['highlight', `Highlight (${highlightedCount})`],
-              ['story', 'Cerita'],
-              ['document', 'Dokumen'],
-            ] as const
-          ).map(([val, label]) => (
-            <button
-              key={val}
-              type="button"
-              onClick={() => setFilterType(val)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
-                filterType === val ? 'bg-white text-[#143466] shadow-xs' : 'text-slate-600'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      <div className="flex flex-col gap-3 rounded-3xl bg-white/90 backdrop-blur-md p-4 sm:p-5 border border-blue-100 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+        <LayoutGroup id="stories-filter-tabs">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[#edf4ff] p-1">
+            {(
+              [
+                ['all', 'Semua'],
+                ['photo', 'Foto'],
+                ['highlight', `Highlight (${highlightedCount})`],
+                ['story', 'Cerita'],
+                ['document', 'Dokumen'],
+              ] as const
+            ).map(([val, label]) => {
+              const active = filterType === val;
+              return (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setFilterType(val)}
+                  className={`relative z-10 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                    active ? 'text-[#143466]' : 'text-slate-600 hover:text-[#143466]'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="stories-filter-pill"
+                      transition={SPRING_SNAPPY}
+                      className="absolute inset-0 -z-10 rounded-lg bg-white shadow-xs"
+                    />
+                  )}
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </LayoutGroup>
 
         {canEdit && (
-          <button
+          <MagneticButton
             type="button"
+            strength={5}
             onClick={() => setModalOpen(true)}
             className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#1d5fd1] px-4 text-xs font-bold text-white hover:bg-[#174eb0] cursor-pointer whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
             Tambah Cerita / Media
-          </button>
+          </MagneticButton>
         )}
       </div>
 
@@ -181,10 +200,12 @@ export function StoriesGallery({
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {visibleStories.map((st) => (
-            <article
+            <SpotlightCard
               key={st.id}
-              className="flex flex-col overflow-hidden rounded-3xl bg-white border border-blue-100 shadow-xs"
+              glowColor="rgba(59, 130, 246, 0.14)"
+              className="rounded-3xl bg-white/95 backdrop-blur-sm border border-blue-100 shadow-xs"
             >
+              <article className="flex h-full flex-col overflow-hidden rounded-3xl">
               {st.mediaUrl && (
                 <div className="relative aspect-[16/9] w-full bg-[#e6f0ff]">
                   <img
@@ -252,6 +273,7 @@ export function StoriesGallery({
                 )}
               </div>
             </article>
+            </SpotlightCard>
           ))}
         </div>
       )}
