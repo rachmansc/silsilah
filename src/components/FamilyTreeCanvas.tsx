@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -84,10 +84,40 @@ export function FamilyTreeCanvas({
 }: FamilyTreeCanvasProps) {
   const canEdit = role !== 'viewer';
   const canManageTree = role === 'owner' || role === 'admin';
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
-  const dragStart = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
+  const [hasInteracted, setHasInteracted] = useState(false);
+  const activePointers = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const gestureStart = useRef<{
+    x: number;
+    y: number;
+    panX: number;
+    panY: number;
+    zoom: number;
+    pinchDist: number;
+    midX: number;
+    midY: number;
+    captured: boolean;
+    didMove: boolean;
+  }>({
+    x: 0,
+    y: 0,
+    panX: 0,
+    panY: 0,
+    zoom: 1,
+    pinchDist: 0,
+    midX: 0,
+    midY: 0,
+    captured: false,
+    didMove: false,
+  });
+  const suppressNextCardClick = useRef(false);
+  const didAutoCenterKey = useRef<string>('');
+  const viewStateRef = useRef({ zoom: 1, pan: { x: 0, y: 0 } });
+  viewStateRef.current = { zoom, pan };
   const [focusMemberId, setFocusMemberId] = useState<number | null>(null);
   const [focusMode, setFocusMode] = useState<'both' | 'ancestors' | 'descendants'>('both');
   const [branchFilter, setBranchFilter] = useState<string>('all');
@@ -209,18 +239,199 @@ export function FamilyTreeCanvas({
       });
     });
 
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of pos.values()) {
+      if (p.x < minX) minX = p.x;
+      if (p.x + NODE_W > maxX) maxX = p.x + NODE_W;
+      if (p.y < minY) minY = p.y;
+      if (p.y + NODE_H > maxY) maxY = p.y + NODE_H;
+    }
+    if (!Number.isFinite(minX)) {
+      minX = 0;
+      maxX = totalW;
+      minY = 0;
+      maxY = totalH;
+    }
+
+    const contentBounds = {
+      minX: Math.max(0, minX - 40),
+      maxX: Math.min(totalW, maxX + 24),
+      minY: Math.max(0, minY - 28),
+      maxY: Math.min(totalH, maxY + 28),
+      width: Math.max(NODE_W, Math.min(totalW, maxX + 24) - Math.max(0, minX - 40)),
+      height: Math.max(NODE_H, Math.min(totalH, maxY + 28) - Math.max(0, minY - 28)),
+    };
+
     const visibleRels = relationships.filter(
       (r) => pos.has(r.fromMemberId) && pos.has(r.toMemberId),
     );
 
-    return { pos, totalW, totalH, sortedGens, visibleRels };
+    return { pos, totalW, totalH, sortedGens, visibleRels, contentBounds };
   }, [genMap, relationships, visibleMembers]);
 
+  // Observe canvas container dimensions so initial load and Fit/Reset center accurately on any screen
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setViewport((prev) =>
+          Math.abs(prev.width - rect.width) < 1 && Math.abs(prev.height - rect.height) < 1
+            ? prev
+            : { width: rect.width, height: rect.height },
+        );
+      }
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [activeMembers.length]);
+
+  const clampPan = useCallback(
+    (nextX: number, nextY: number, targetZoom: number) => {
+      if (viewport.width <= 0 || viewport.height <= 0) return { x: nextX, y: nextY };
+      const { minX, maxX, minY, maxY } = layout.contentBounds;
+      const keepVisibleX = Math.min(100, viewport.width * 0.28);
+      const keepVisibleY = Math.min(90, viewport.height * 0.25);
+      const minPanX = keepVisibleX - maxX * targetZoom;
+      const maxPanX = viewport.width - keepVisibleX - minX * targetZoom;
+      const minPanY = keepVisibleY - maxY * targetZoom;
+      const maxPanY = viewport.height - keepVisibleY - minY * targetZoom;
+      return {
+        x: minPanX <= maxPanX ? Math.min(maxPanX, Math.max(minPanX, nextX)) : (minPanX + maxPanX) / 2,
+        y: minPanY <= maxPanY ? Math.min(maxPanY, Math.max(minPanY, nextY)) : (minPanY + maxPanY) / 2,
+      };
+    },
+    [layout.contentBounds, viewport.height, viewport.width],
+  );
+
+  const fitAndCenterView = useCallback(() => {
+    const vw = viewport.width || canvasRef.current?.clientWidth || 0;
+    const vh = viewport.height || canvasRef.current?.clientHeight || 0;
+    if (vw <= 0 || vh <= 0) return;
+
+    const { minX, minY, width, height } = layout.contentBounds;
+    const padX = vw < 640 ? 24 : 48;
+    const padY = vw < 640 ? 32 : 44;
+    const rawZoom = Math.min((vw - padX) / width, (vh - padY) / height, 1);
+    const nextZoom = Number(Math.max(0.45, Math.min(1, rawZoom)).toFixed(2));
+    const cx = minX + width / 2;
+    const cy = minY + height / 2;
+    const nextPanX = vw / 2 - cx * nextZoom;
+    const nextPanY =
+      height * nextZoom < vh - padY ? vh / 2 - cy * nextZoom : padY / 2 - minY * nextZoom;
+
+    setZoom(nextZoom);
+    setPan({ x: nextPanX, y: nextPanY });
+  }, [layout.contentBounds, viewport.height, viewport.width]);
+
+  // Auto-center when canvas first gets dimensions or when switching tree/filter
+  useEffect(() => {
+    if (viewport.width <= 0 || viewport.height <= 0 || visibleMembers.length === 0) return;
+    const key = `${treeName}|${focusMemberId ?? 'all'}|${focusMode}|${branchFilter}|${genFilter}`;
+    if (didAutoCenterKey.current !== key) {
+      didAutoCenterKey.current = key;
+      fitAndCenterView();
+    }
+  }, [
+    branchFilter,
+    fitAndCenterView,
+    focusMemberId,
+    focusMode,
+    genFilter,
+    treeName,
+    viewport.height,
+    viewport.width,
+    visibleMembers.length,
+  ]);
+
+  const zoomAroundCenter = useCallback(
+    (delta: number) => {
+      const vw = viewport.width || canvasRef.current?.clientWidth || 0;
+      const vh = viewport.height || canvasRef.current?.clientHeight || 0;
+      const currZoom = viewStateRef.current.zoom;
+      const currPan = viewStateRef.current.pan;
+      const nextZoom = Number(Math.max(0.35, Math.min(2.2, currZoom + delta)).toFixed(2));
+      if (nextZoom === currZoom) return;
+      if (vw > 0 && vh > 0) {
+        const cx = vw / 2;
+        const cy = vh / 2;
+        const wx = (cx - currPan.x) / currZoom;
+        const wy = (cy - currPan.y) / currZoom;
+        const nextPan = clampPan(cx - wx * nextZoom, cy - wy * nextZoom, nextZoom);
+        setZoom(nextZoom);
+        setPan(nextPan);
+      } else {
+        setZoom(nextZoom);
+      }
+      setHasInteracted(true);
+    },
+    [clampPan, viewport.height, viewport.width],
+  );
+
+  const getPinchMetrics = (pointers: Map<number, { x: number; y: number }>, rect: DOMRect) => {
+    const pts = Array.from(pointers.values());
+    const dx = pts[1].x - pts[0].x;
+    const dy = pts[1].y - pts[0].y;
+    return {
+      dist: Math.max(1, Math.hypot(dx, dy)),
+      midX: (pts[0].x + pts[1].x) / 2 - rect.left,
+      midY: (pts[0].y + pts[1].y) / 2 - rect.top,
+    };
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button, [data-no-pan]')) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('button, select, input, textarea, [data-no-pan]')) {
+      return;
+    }
     setOpenMenuMemberId(null);
-    setDragging(true);
-    dragStart.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
+    activePointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    const el = e.currentTarget;
+    if (activePointers.current.size === 1) {
+      suppressNextCardClick.current = false;
+      gestureStart.current = {
+        x: e.clientX,
+        y: e.clientY,
+        panX: viewStateRef.current.pan.x,
+        panY: viewStateRef.current.pan.y,
+        zoom: viewStateRef.current.zoom,
+        pinchDist: 0,
+        midX: 0,
+        midY: 0,
+        captured: false,
+        didMove: false,
+      };
+    } else if (activePointers.current.size >= 2) {
+      const rect = el.getBoundingClientRect();
+      const { dist, midX, midY } = getPinchMetrics(activePointers.current, rect);
+      gestureStart.current = {
+        x: e.clientX,
+        y: e.clientY,
+        panX: viewStateRef.current.pan.x,
+        panY: viewStateRef.current.pan.y,
+        zoom: viewStateRef.current.zoom,
+        pinchDist: dist,
+        midX,
+        midY,
+        captured: true,
+        didMove: true,
+      };
+      suppressNextCardClick.current = true;
+      setDragging(true);
+      setHasInteracted(true);
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture errors on synthetic events
+      }
+    }
   };
 
   // Detect smart companion member for automatic dual-linking (active partner when adding child, or single parent when adding second parent)
@@ -329,18 +540,93 @@ export function FamilyTreeCanvas({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return;
-    setPan({
-      x: dragStart.current.panX + (e.clientX - dragStart.current.x),
-      y: dragStart.current.panY + (e.clientY - dragStart.current.y),
-    });
+    if (!activePointers.current.has(e.pointerId)) return;
+    activePointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    const el = e.currentTarget;
+    if (activePointers.current.size >= 2) {
+      const rect = el.getBoundingClientRect();
+      const { dist, midX, midY } = getPinchMetrics(activePointers.current, rect);
+      const start = gestureStart.current;
+      if (start.pinchDist > 0) {
+        const nextZoom = Number(
+          Math.max(0.35, Math.min(2.2, start.zoom * (dist / start.pinchDist))).toFixed(3),
+        );
+        const wx = (start.midX - start.panX) / start.zoom;
+        const wy = (start.midY - start.panY) / start.zoom;
+        const nextPan = clampPan(midX - wx * nextZoom, midY - wy * nextZoom, nextZoom);
+        setZoom(nextZoom);
+        setPan(nextPan);
+      }
+      return;
+    }
+
+    const dx = e.clientX - gestureStart.current.x;
+    const dy = e.clientY - gestureStart.current.y;
+    if (!gestureStart.current.didMove) {
+      if (Math.hypot(dx, dy) < 6) return;
+      gestureStart.current.didMove = true;
+      suppressNextCardClick.current = true;
+      setDragging(true);
+      setHasInteracted(true);
+      if (!gestureStart.current.captured) {
+        gestureStart.current.captured = true;
+        try {
+          el.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore capture errors
+        }
+      }
+    }
+
+    const nextPan = clampPan(
+      gestureStart.current.panX + dx,
+      gestureStart.current.panY + dy,
+      viewStateRef.current.zoom,
+    );
+    setPan(nextPan);
   };
 
-  const handlePointerUp = () => setDragging(false);
+  const handlePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (activePointers.current.has(e.pointerId)) {
+      activePointers.current.delete(e.pointerId);
+      try {
+        if (el.hasPointerCapture(e.pointerId)) {
+          el.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore release errors
+      }
+    }
+
+    if (activePointers.current.size === 1) {
+      // Seamlessly rebase single-finger pan when lifting one finger from a pinch
+      const remaining = Array.from(activePointers.current.values())[0];
+      gestureStart.current = {
+        x: remaining.x,
+        y: remaining.y,
+        panX: viewStateRef.current.pan.x,
+        panY: viewStateRef.current.pan.y,
+        zoom: viewStateRef.current.zoom,
+        pinchDist: 0,
+        midX: 0,
+        midY: 0,
+        captured: false,
+        didMove: true,
+      };
+      return;
+    }
+
+    if (activePointers.current.size === 0) {
+      setDragging(false);
+      gestureStart.current.captured = false;
+      gestureStart.current.didMove = false;
+    }
+  };
 
   const resetView = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
+    fitAndCenterView();
   };
 
   // Export interactive family tree to high-res PNG image (FR-VIS-08)
@@ -493,13 +779,13 @@ export function FamilyTreeCanvas({
 
   return (
     <div className="space-y-4">
-      {/* Toolbar */}
-      <div className="no-print flex flex-col gap-3 rounded-3xl bg-white p-4 border border-blue-100 shadow-xs lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1 rounded-xl bg-[#edf4ff] p-1">
+      {/* Compact Toolbar (single-row scrollable actions on mobile) */}
+      <div className="no-print flex flex-col gap-2.5 rounded-3xl bg-white p-3 sm:p-4 border border-blue-100 shadow-xs lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
+          <div className="hidden sm:flex items-center gap-1 rounded-xl bg-[#edf4ff] p-1 shrink-0">
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.15).toFixed(2))))}
+              onClick={() => zoomAroundCenter(-0.15)}
               aria-label="Perkecil pohon"
               className="flex h-9 w-9 items-center justify-center rounded-lg text-[#143466] hover:bg-white cursor-pointer"
             >
@@ -510,7 +796,7 @@ export function FamilyTreeCanvas({
             </span>
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.15).toFixed(2))))}
+              onClick={() => zoomAroundCenter(0.15)}
               aria-label="Perbesar pohon"
               className="flex h-9 w-9 items-center justify-center rounded-lg text-[#143466] hover:bg-white cursor-pointer"
             >
@@ -520,6 +806,7 @@ export function FamilyTreeCanvas({
               type="button"
               onClick={resetView}
               title="Pusatkan tampilan"
+              aria-label="Pusatkan tampilan"
               className="flex h-9 w-9 items-center justify-center rounded-lg text-[#143466] hover:bg-white cursor-pointer"
             >
               <Maximize2 className="h-4 w-4" />
@@ -530,9 +817,9 @@ export function FamilyTreeCanvas({
           <select
             value={focusMemberId ?? ''}
             onChange={(e) => setFocusMemberId(e.target.value ? Number(e.target.value) : null)}
-            className="h-10 rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-xs font-semibold text-[#0f2444]"
+            className="h-9 sm:h-10 shrink-0 rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-xs font-semibold text-[#0f2444]"
           >
-            <option value="">Mode Fokus: Semua Pohon</option>
+            <option value="">Mode Fokus: Semua</option>
             {activeMembers.map((m) => (
               <option key={m.id} value={m.id}>
                 Fokus: {m.fullName}
@@ -546,7 +833,7 @@ export function FamilyTreeCanvas({
               onChange={(e) =>
                 setFocusMode(e.target.value as 'both' | 'ancestors' | 'descendants')
               }
-              className="h-10 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-[#143466]"
+              className="h-9 sm:h-10 shrink-0 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-[#143466]"
             >
               <option value="both">Leluhur & Keturunan</option>
               <option value="ancestors">Leluhur Saja</option>
@@ -558,7 +845,7 @@ export function FamilyTreeCanvas({
             <select
               value={branchFilter}
               onChange={(e) => setBranchFilter(e.target.value)}
-              className="h-10 rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-xs font-semibold text-[#0f2444]"
+              className="h-9 sm:h-10 shrink-0 rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-xs font-semibold text-[#0f2444]"
             >
               <option value="all">Semua Cabang</option>
               {branches.map((b) => (
@@ -572,7 +859,7 @@ export function FamilyTreeCanvas({
           <select
             value={genFilter}
             onChange={(e) => setGenFilter(e.target.value)}
-            className="h-10 rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-xs font-semibold text-[#0f2444]"
+            className="h-9 sm:h-10 shrink-0 rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-xs font-semibold text-[#0f2444]"
           >
             <option value="all">Semua Generasi</option>
             {allGenerations.map((g) => (
@@ -583,11 +870,31 @@ export function FamilyTreeCanvas({
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
+          {canEdit && (
+            <>
+              <button
+                type="button"
+                onClick={onOpenAddMember}
+                className="inline-flex h-9 sm:h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#2563eb] px-3.5 text-xs font-bold text-white hover:bg-[#1d4ed8] cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="h-4 w-4" />
+                Anggota
+              </button>
+              <button
+                type="button"
+                onClick={onOpenAddRelationship}
+                className="inline-flex h-9 sm:h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#163a72] px-3.5 text-xs font-bold text-white hover:bg-[#0f2954] cursor-pointer whitespace-nowrap"
+              >
+                <Focus className="h-4 w-4" />
+                Hubungkan
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={onSwitchToList}
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#edf4ff] px-3.5 text-xs font-bold text-[#143466] hover:bg-[#dce9ff] cursor-pointer whitespace-nowrap"
+            className="inline-flex h-9 sm:h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#edf4ff] px-3 text-xs font-bold text-[#143466] hover:bg-[#dce9ff] cursor-pointer whitespace-nowrap"
           >
             <List className="h-4 w-4" />
             Daftar
@@ -595,7 +902,7 @@ export function FamilyTreeCanvas({
           <button
             type="button"
             onClick={exportPng}
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#edf4ff] px-3.5 text-xs font-bold text-[#143466] hover:bg-[#dce9ff] cursor-pointer whitespace-nowrap"
+            className="inline-flex h-9 sm:h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#edf4ff] px-3 text-xs font-bold text-[#143466] hover:bg-[#dce9ff] cursor-pointer whitespace-nowrap"
           >
             <Download className="h-4 w-4" />
             PNG
@@ -603,37 +910,17 @@ export function FamilyTreeCanvas({
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#edf4ff] px-3.5 text-xs font-bold text-[#143466] hover:bg-[#dce9ff] cursor-pointer whitespace-nowrap"
+            className="inline-flex h-9 sm:h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#edf4ff] px-3 text-xs font-bold text-[#143466] hover:bg-[#dce9ff] cursor-pointer whitespace-nowrap"
           >
             <Printer className="h-4 w-4" />
             Cetak / PDF
           </button>
-          {canEdit && (
-            <>
-              <button
-                type="button"
-                onClick={onOpenAddRelationship}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#163a72] px-3.5 text-xs font-bold text-white hover:bg-[#0f2954] cursor-pointer whitespace-nowrap"
-              >
-                <Focus className="h-4 w-4" />
-                Hubungkan
-              </button>
-              <button
-                type="button"
-                onClick={onOpenAddMember}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#2563eb] px-3.5 text-xs font-bold text-white hover:bg-[#1d4ed8] cursor-pointer whitespace-nowrap"
-              >
-                <Plus className="h-4 w-4" />
-                Anggota
-              </button>
-            </>
-          )}
           {canManageTree && onEditTree && (
             <button
               type="button"
               onClick={onEditTree}
               title="Edit Pohon Silsilah"
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#edf4ff] px-3.5 text-xs font-bold text-[#143466] hover:bg-[#dce9ff] cursor-pointer whitespace-nowrap"
+              className="inline-flex h-9 sm:h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#edf4ff] px-3 text-xs font-bold text-[#143466] hover:bg-[#dce9ff] cursor-pointer whitespace-nowrap"
             >
               <Pencil className="h-4 w-4" />
               Edit Pohon
@@ -644,7 +931,7 @@ export function FamilyTreeCanvas({
               type="button"
               onClick={onDeleteTree}
               title="Hapus Pohon Silsilah"
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-rose-50 px-3.5 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer whitespace-nowrap"
+              className="inline-flex h-9 sm:h-10 shrink-0 items-center gap-1.5 rounded-xl bg-rose-50 px-3 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer whitespace-nowrap"
             >
               <Trash2 className="h-4 w-4" />
               Hapus Pohon
@@ -653,13 +940,17 @@ export function FamilyTreeCanvas({
         </div>
       </div>
 
-      {/* Interactive Pan/Zoom Canvas */}
+      {/* Interactive Touch-Friendly Pan & Pinch-Zoom Canvas */}
       <div
+        ref={canvasRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerLeave={handlePointerUp}
-        className={`relative h-[540px] w-full overflow-hidden rounded-3xl border border-blue-100 bg-[#f7faff] select-none ${
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'mouse') handlePointerEnd(e);
+        }}
+        className={`relative h-[62dvh] min-h-[400px] sm:h-[580px] w-full overflow-hidden rounded-3xl border border-blue-100 bg-[#f7faff] select-none touch-none overscroll-none ${
           dragging ? 'cursor-grabbing' : 'cursor-grab'
         }`}
         style={{
@@ -667,14 +958,61 @@ export function FamilyTreeCanvas({
           backgroundSize: '24px 24px',
         }}
       >
+        {/* Subtle Mobile Gesture Hint (fades after first touch pan/pinch) */}
+        {!hasInteracted && (
+          <div
+            data-no-pan="true"
+            className="no-print pointer-events-none absolute left-3 top-3 z-30 rounded-full bg-white/90 px-3 py-1 text-[11px] font-semibold text-[#143466] shadow-xs border border-blue-100 backdrop-blur-sm sm:hidden"
+          >
+            Geser 1 jari · Cubit 2 jari untuk zoom
+          </div>
+        )}
+
+        {/* Floating Thumb-Friendly Zoom & Center Controls on Canvas */}
+        <div
+          data-no-pan="true"
+          className="no-print absolute bottom-3 right-3 z-30 flex items-center gap-1 rounded-2xl bg-white/95 p-1 shadow-md shadow-blue-950/10 border border-blue-100 backdrop-blur-md sm:hidden"
+        >
+          <button
+            type="button"
+            onClick={() => zoomAroundCenter(-0.15)}
+            aria-label="Perkecil pohon"
+            className="flex h-9 w-9 items-center justify-center rounded-xl text-[#143466] active:bg-[#edf4ff] cursor-pointer"
+          >
+            <ZoomOut className="h-4 w-4" />
+          </button>
+          <span className="min-w-[40px] text-center font-mono-num text-[11px] font-bold text-[#143466]">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() => zoomAroundCenter(0.15)}
+            aria-label="Perbesar pohon"
+            className="flex h-9 w-9 items-center justify-center rounded-xl text-[#143466] active:bg-[#edf4ff] cursor-pointer"
+          >
+            <ZoomIn className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={resetView}
+            title="Pusatkan tampilan"
+            aria-label="Pusatkan tampilan"
+            className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#edf4ff] text-[#1d5fd1] active:bg-[#dce9ff] cursor-pointer"
+          >
+            <Maximize2 className="h-4 w-4" />
+          </button>
+        </div>
+
         <div
           style={{
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-            transformOrigin: 'top center',
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+            transformOrigin: '0 0',
             width: layout.totalW,
             height: layout.totalH,
           }}
-          className="relative mx-auto transition-transform duration-75"
+          className={`absolute left-0 top-0 will-change-transform ${
+            dragging ? 'transition-none' : 'transition-transform duration-150 ease-out'
+          }`}
         >
           {/* SVG Connectors */}
           <svg
@@ -778,11 +1116,14 @@ export function FamilyTreeCanvas({
             })}
           </svg>
 
-          {/* Generation labels on left gutter */}
+          {/* Generation labels next to the left edge of the tree */}
           {layout.sortedGens.map((gen, idx) => (
             <div
               key={`gen-label-${gen}`}
-              style={{ top: PAD_Y + idx * (NODE_H + ROW_GAP) + 32, left: 10 }}
+              style={{
+                top: PAD_Y + idx * (NODE_H + ROW_GAP) + 32,
+                left: Math.max(8, layout.contentBounds.minX + 8),
+              }}
               className="pointer-events-none absolute text-[11px] font-bold text-slate-400"
             >
               G{gen}
@@ -804,14 +1145,20 @@ export function FamilyTreeCanvas({
                 <div
                   role="button"
                   tabIndex={0}
-                  onClick={() => onSelectMember(m)}
+                  onClick={() => {
+                    if (suppressNextCardClick.current) {
+                      suppressNextCardClick.current = false;
+                      return;
+                    }
+                    onSelectMember(m);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       onSelectMember(m);
                     }
                   }}
-                  className={`group flex h-full w-full items-center gap-2.5 rounded-2xl px-3 text-left transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer ${
+                  className={`group flex h-full w-full items-center gap-2.5 rounded-2xl px-3 text-left transition-colors hover:-translate-y-0.5 hover:shadow-md cursor-pointer ${
                     isFocused
                       ? 'bg-[#0f274a] text-white ring-2 ring-[#3b82f6] shadow-lg'
                       : m.isLiving
