@@ -1,0 +1,520 @@
+import {
+  ArrowRight,
+  Bell,
+  BookHeart,
+  Clock,
+  Download,
+  GitBranch,
+  History,
+  Link2,
+  Lock,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Users,
+  Wallet,
+} from 'lucide-react';
+import type {
+  ArisanGroupSummary,
+  AuditLogEntry,
+  FamilyTreeSummary,
+  UserProfile,
+} from '../types/domain.ts';
+import { formatRupiah, getInitials } from '../utils/kinship.ts';
+
+export type AppSection =
+  | 'dashboard'
+  | 'tree'
+  | 'members'
+  | 'relationships'
+  | 'arisan'
+  | 'stories'
+  | 'access'
+  | 'data'
+  | 'audit';
+
+interface DashboardHomeProps {
+  user: UserProfile;
+  trees: FamilyTreeSummary[];
+  activeTree: FamilyTreeSummary | null;
+  arisanGroups: ArisanGroupSummary[];
+  recentActivity: AuditLogEntry[];
+  privacyMaskLiving: boolean;
+  onTogglePrivacyMask: () => void;
+  onOpenNotifications: () => void;
+  onNavigate: (section: AppSection) => void;
+  onSelectTree: (treeId: number) => void;
+  onSelectArisan: (groupId: number) => void;
+  onOpenCreateTree: () => void;
+  onSeedDemo: () => Promise<void>;
+  seedingDemo: boolean;
+}
+
+function formatRelativeTime(iso: string): string {
+  const diffMs = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 2) return 'Baru Saja';
+  if (mins < 60) return `${mins} menit lalu`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} jam lalu`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} hari lalu`;
+  return new Date(iso).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+}
+
+export function DashboardHome({
+  user,
+  trees,
+  activeTree,
+  arisanGroups,
+  recentActivity,
+  privacyMaskLiving,
+  onTogglePrivacyMask,
+  onOpenNotifications,
+  onNavigate,
+  onSelectTree,
+  onSelectArisan,
+  onOpenCreateTree,
+  onSeedDemo,
+  seedingDemo,
+}: DashboardHomeProps) {
+  const firstName = user.name.trim().split(/\s+/)[0] || 'Pengguna';
+  const totalMembers = activeTree?.memberCount ?? 0;
+  const completeMembers = activeTree?.completeCount ?? 0;
+  const completenessPct =
+    totalMembers > 0 ? Math.min(100, Math.round((completeMembers / totalMembers) * 100)) : 0;
+
+  const radius = 34;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference - (completenessPct / 100) * circumference;
+
+  const menuTiles: Array<{
+    id: AppSection;
+    label: string;
+    icon: typeof GitBranch;
+    featured?: boolean;
+    count?: number;
+  }> = [
+    { id: 'tree', label: 'Pohon Silsilah', icon: GitBranch, featured: true },
+    { id: 'members', label: 'Daftar Anggota', icon: Users, count: totalMembers },
+    { id: 'relationships', label: 'Kelola Relasi', icon: Link2 },
+    { id: 'arisan', label: 'Arisan Keluarga', icon: Wallet, count: arisanGroups.length },
+    { id: 'stories', label: 'Cerita & Galeri', icon: BookHeart },
+    { id: 'access', label: 'Kelola Akses', icon: ShieldCheck },
+    { id: 'data', label: 'Impor & Ekspor', icon: Download },
+    { id: 'audit', label: 'Log Audit', icon: History },
+  ];
+
+  return (
+    <div className="space-y-7 pb-6">
+      {/* Curved Royal-Blue Hero Header with Overlapping Dark-Navy Donut Progress Card */}
+      <section className="relative">
+        <div className="relative overflow-hidden rounded-b-[34px] lg:rounded-[30px] bg-gradient-to-br from-[#1b4688] via-[#2761bc] to-[#3e85e6] px-5 pt-6 pb-20 text-white shadow-lg shadow-blue-900/10 sm:px-7">
+          {/* Subtle decorative circular wave matching attached UI */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-12 -top-10 h-56 w-56 rounded-full border-[26px] border-white/10"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute right-20 -bottom-24 h-48 w-48 rounded-full bg-white/10 blur-2xl"
+          />
+
+          {/* Top Bar Row: Avatar + Greeting + ON/OFF Privacy Toggle + Notification Bell */}
+          <div className="relative flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5 min-w-0">
+              {user.avatarUrl ? (
+                <img
+                  src={user.avatarUrl}
+                  alt={user.name}
+                  referrerPolicy="no-referrer"
+                  className="h-12 w-12 shrink-0 rounded-full object-cover ring-2 ring-white/40 bg-[#0d2447]"
+                />
+              ) : (
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#0d2447] text-sm font-extrabold text-emerald-300 ring-2 ring-white/30">
+                  {getInitials(user.name)}
+                </div>
+              )}
+              <div className="min-w-0">
+                <h1 className="truncate text-lg font-extrabold tracking-tight text-white sm:text-xl">
+                  Halo {firstName},
+                </h1>
+                <p className="truncate text-xs font-medium text-blue-100/90">
+                  {activeTree
+                    ? `${activeTree.name} · Peran ${activeTree.role.toUpperCase()}`
+                    : 'Pengelola Silsilah AkarKeluarga'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              {/* Functional ON / OFF Toggle Pill (Living Member Privacy Masking) */}
+              <button
+                type="button"
+                onClick={onTogglePrivacyMask}
+                title="Mode Privasi Anggota Masih Hidup (menyembunyikan tanggal lahir & alamat saat berbagi layar)"
+                aria-label="Aktifkan atau matikan Mode Privasi anggota hidup"
+                className="inline-flex items-center rounded-full bg-white/95 p-0.5 text-[11px] font-bold shadow-sm transition-all cursor-pointer"
+              >
+                <span
+                  className={`rounded-full px-2.5 py-1 transition-colors ${
+                    privacyMaskLiving
+                      ? 'bg-[#2a75df] text-white shadow-sm'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  ON
+                </span>
+                <span
+                  className={`rounded-full px-2.5 py-1 transition-colors ${
+                    !privacyMaskLiving
+                      ? 'bg-[#122d55] text-white shadow-sm'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  OFF
+                </span>
+              </button>
+
+              {/* Notification / Activity Drawer Button */}
+              <button
+                type="button"
+                onClick={onOpenNotifications}
+                aria-label="Buka notifikasi aktivitas terbaru"
+                className="relative flex h-11 w-11 items-center justify-center rounded-2xl bg-[#102b52]/55 text-white hover:bg-[#102b52]/80 transition-colors cursor-pointer"
+              >
+                <Bell className="h-5 w-5" />
+                {recentActivity.length > 0 && (
+                  <span className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-[#1c488a]" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="relative mt-2.5 flex items-center justify-between text-[11px] text-blue-100/80">
+            <span>
+              Mode Privasi Anggota Hidup:{' '}
+              <strong className="text-white">
+                {privacyMaskLiving ? 'Aktif (Data Sensitif Disamarkan)' : 'Nonaktif'}
+              </strong>
+            </span>
+            {activeTree && (
+              <span className="hidden sm:inline font-mono-num">
+                {activeTree.generationCount} Generasi · {activeTree.livingCount} Masih Hidup
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Overlapping Deep-Navy Donut Progress Banner with Notched Sky-Blue CTA */}
+        <div className="relative -mt-14 px-4 sm:px-6">
+          <div className="relative rounded-[26px] bg-gradient-to-br from-[#0b1f3f] via-[#102c58] to-[#173f78] p-5 pb-7 text-white shadow-xl shadow-blue-950/20">
+            <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+              {/* Circular SVG Progress Donut */}
+              <div className="flex items-center gap-5">
+                <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
+                  <svg className="h-24 w-24 -rotate-90" viewBox="0 0 88 88">
+                    <circle
+                      cx="44"
+                      cy="44"
+                      r={radius}
+                      fill="none"
+                      stroke="rgba(226, 232, 240, 0.25)"
+                      strokeWidth="10"
+                    />
+                    <circle
+                      cx="44"
+                      cy="44"
+                      r={radius}
+                      fill="none"
+                      stroke="#22c55e"
+                      strokeWidth="10"
+                      strokeLinecap="round"
+                      strokeDasharray={circumference}
+                      strokeDashoffset={dashOffset}
+                      className="transition-all duration-500"
+                    />
+                  </svg>
+                  <span className="absolute font-mono-num text-xl font-extrabold text-white">
+                    {completenessPct}%
+                  </span>
+                </div>
+
+                <div className="min-w-0 flex-1 space-y-2">
+                  <p className="text-sm font-medium text-blue-100">
+                    {activeTree ? 'Kelengkapan Silsilah Keluarga' : 'Mulai Pohon Keluarga Pertama'}
+                  </p>
+                  <div className="text-lg font-extrabold tracking-tight sm:text-xl">
+                    {activeTree ? (
+                      <>
+                        <span className="text-emerald-400 font-mono-num">{completeMembers}</span>{' '}
+                        <span className="text-white">dari</span>{' '}
+                        <span className="font-mono-num">{totalMembers}</span>{' '}
+                        <span className="text-blue-200/85 font-semibold">Profil Lengkap</span>
+                      </>
+                    ) : (
+                      <span className="text-white">Belum ada pohon keluarga</span>
+                    )}
+                  </div>
+                  {/* Horizontal progress bar */}
+                  <div className="h-2 w-full max-w-xs overflow-hidden rounded-full bg-white/15">
+                    <div
+                      className="h-full rounded-full bg-emerald-400 transition-all duration-500"
+                      style={{ width: `${Math.max(completenessPct, activeTree ? 8 : 0)}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Notched Bottom-Right Sky-Blue CTA Pill matching "Lanjut Belajar ->" */}
+            <div className="mt-4 flex justify-end sm:mt-0 sm:absolute sm:-bottom-4 sm:right-5">
+              <div className="rounded-full bg-[#f3f7fd] p-1.5 shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => (activeTree ? onNavigate('tree') : onOpenCreateTree())}
+                  className="inline-flex items-center gap-3 rounded-full bg-gradient-to-r from-[#4b95f6] to-[#2367d1] pl-5 pr-2 py-2 text-sm font-bold text-white shadow-md shadow-blue-600/30 hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer"
+                >
+                  <span>{activeTree ? 'Buka Pohon' : 'Buat Pohon'}</span>
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0b1f3f] text-white">
+                    <ArrowRight className="h-4 w-4" />
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Onboarding CTA Banner if user has no trees yet */}
+      {trees.length === 0 && (
+        <section className="px-4 sm:px-6">
+          <div className="rounded-3xl bg-white p-6 border border-blue-100 shadow-sm flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <h2 className="text-base font-extrabold text-[#0f2444]">
+                Siap Mendokumentasikan Keluarga Anda?
+              </h2>
+              <p className="text-sm text-slate-600">
+                Buat pohon keluarga baru dari awal, atau muat contoh 3 generasi & Arisan Keluarga
+                Santoso untuk langsung mencoba seluruh fitur.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenCreateTree}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#163a72] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#102b56] cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                Buat Pohon Baru
+              </button>
+              <button
+                type="button"
+                onClick={onSeedDemo}
+                disabled={seedingDemo}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#dce9ff] px-4 py-2.5 text-sm font-bold text-[#143466] hover:bg-[#c8dfff] disabled:opacity-60 cursor-pointer"
+              >
+                <Sparkles className="h-4 w-4" />
+                {seedingDemo ? 'Memuat Contoh...' : 'Muat Contoh Santoso'}
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Menu Utama 4x2 Icon Tile Grid matching the attached UI design */}
+      <section className="px-4 sm:px-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-extrabold tracking-tight text-[#0f2444]">Menu Utama</h2>
+          {activeTree && (
+            <span className="text-xs font-medium text-slate-500">
+              {activeTree.generationCount} generasi · {activeTree.memberCount} anggota
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-4 gap-3 sm:gap-4">
+          {menuTiles.map((tile) => {
+            const Icon = tile.icon;
+            return (
+              <button
+                key={tile.id}
+                type="button"
+                onClick={() => onNavigate(tile.id)}
+                className={`group relative flex flex-col items-center justify-center gap-2.5 rounded-[20px] px-2 py-4 text-center transition-all active:scale-[0.97] cursor-pointer ${
+                  tile.featured
+                    ? 'bg-gradient-to-b from-[#1a3e72] to-[#0e2447] text-white shadow-md shadow-blue-950/20'
+                    : 'bg-[#d9e8ff] text-[#0f2444] hover:bg-[#cbe0ff]'
+                }`}
+              >
+                {tile.count !== undefined && tile.count > 0 && !tile.featured && (
+                  <span className="absolute right-2.5 top-2.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#e11d48] px-1 font-mono-num text-[10px] font-bold text-white shadow-sm">
+                    {tile.count}
+                  </span>
+                )}
+                <div
+                  className={`flex h-11 w-11 items-center justify-center rounded-2xl transition-transform group-hover:scale-105 ${
+                    tile.featured
+                      ? 'bg-[#2a73e0]/40 text-[#7cc0ff]'
+                      : 'bg-gradient-to-br from-[#3b82f6] to-[#1d4ed8] text-white shadow-sm shadow-blue-600/25'
+                  }`}
+                >
+                  <Icon className="h-5 w-5" />
+                </div>
+                <span className="text-[11px] font-bold leading-tight sm:text-xs">
+                  {tile.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Horizontal Gradient Showcase Cards ("Pohon & Arisan Keluarga" echoing "Kategori Kelas") */}
+      <section className="px-4 sm:px-6 space-y-3.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-extrabold tracking-tight text-[#0f2444]">
+            Pohon & Arisan Keluarga
+          </h2>
+          <button
+            type="button"
+            onClick={onOpenCreateTree}
+            className="text-xs font-bold text-[#1d5fd1] underline underline-offset-4 hover:text-[#143d8a] cursor-pointer"
+          >
+            + Tambah Pohon
+          </button>
+        </div>
+
+        <div className="flex gap-3.5 overflow-x-auto pb-2 no-scrollbar lg:grid lg:grid-cols-3 lg:overflow-visible">
+          {trees.map((tree) => {
+            const pct =
+              tree.memberCount > 0
+                ? Math.round((tree.completeCount / tree.memberCount) * 100)
+                : 0;
+            const isSelected = activeTree?.id === tree.id;
+            return (
+              <button
+                key={`tree-${tree.id}`}
+                type="button"
+                onClick={() => {
+                  onSelectTree(tree.id);
+                  onNavigate('tree');
+                }}
+                className={`relative min-w-[215px] flex-1 overflow-hidden rounded-[22px] p-4 text-left text-white transition-all hover:brightness-105 active:scale-[0.98] cursor-pointer ${
+                  isSelected
+                    ? 'bg-gradient-to-br from-[#0c2142] via-[#133568] to-[#1e5094] ring-2 ring-[#3b82f6]'
+                    : 'bg-gradient-to-br from-[#122e59] via-[#1c4b91] to-[#2a6dd4]'
+                }`}
+              >
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full bg-white/10 blur-xl"
+                />
+                <div className="flex items-start justify-between gap-2">
+                  <p className="truncate text-base font-extrabold">{tree.name}</p>
+                  {tree.visibility === 'private' && (
+                    <Lock className="h-4 w-4 shrink-0 text-amber-300" />
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-blue-100/90 font-mono-num">
+                  {tree.memberCount} Anggota · {tree.generationCount} Generasi
+                </p>
+                <div className="mt-5 flex items-center gap-2.5">
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/20">
+                    <div
+                      className="h-full rounded-full bg-emerald-400"
+                      style={{ width: `${Math.max(pct, 10)}%` }}
+                    />
+                  </div>
+                  <span className="font-mono-num text-xs font-bold text-white">{pct}%</span>
+                </div>
+              </button>
+            );
+          })}
+
+          {arisanGroups.map((group) => (
+            <button
+              key={`arisan-${group.id}`}
+              type="button"
+              onClick={() => {
+                onSelectArisan(group.id);
+                onNavigate('arisan');
+              }}
+              className="relative min-w-[215px] flex-1 overflow-hidden rounded-[22px] bg-gradient-to-br from-[#12428c] via-[#1b5cc4] to-[#2f7ef0] p-4 text-left text-white transition-all hover:brightness-105 active:scale-[0.98] cursor-pointer"
+            >
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-6 -bottom-6 h-24 w-24 rounded-full bg-emerald-300/15 blur-xl"
+              />
+              <div className="flex items-start justify-between gap-2">
+                <p className="truncate text-base font-extrabold">{group.name}</p>
+                <Wallet className="h-4 w-4 shrink-0 text-emerald-300" />
+              </div>
+              <p className="mt-0.5 text-xs text-blue-100/90 font-mono-num">
+                {group.participantCount} Peserta · Kas {formatRupiah(group.cashBalance)}
+              </p>
+              <div className="mt-5 flex items-center gap-2.5">
+                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/20">
+                  <div
+                    className="h-full rounded-full bg-emerald-300"
+                    style={{ width: `${Math.max(group.paidRate, 10)}%` }}
+                  />
+                </div>
+                <span className="font-mono-num text-xs font-bold text-white">
+                  {group.paidRate}%
+                </span>
+              </div>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Aktivitas Terbaru Feed matching "Aktifitas Harian" */}
+      <section className="px-4 sm:px-6 space-y-3.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-extrabold tracking-tight text-[#0f2444]">
+            Aktivitas Terbaru
+          </h2>
+          <button
+            type="button"
+            onClick={() => onNavigate('audit')}
+            className="text-xs font-bold text-[#1d5fd1] hover:underline cursor-pointer"
+          >
+            Lihat Log Audit
+          </button>
+        </div>
+
+        {recentActivity.length === 0 ? (
+          <div className="rounded-2xl bg-white p-5 border border-blue-100 text-sm text-slate-500">
+            Belum ada aktivitas tercatat. Tambahkan anggota keluarga atau buat kelompok arisan untuk
+            mulai mencatat riwayat.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {recentActivity.slice(0, 5).map((item) => (
+              <div
+                key={item.id}
+                className="flex items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3.5 border border-blue-100/90 shadow-xs"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#e4efff] text-[#1c57b8]">
+                    <Clock className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-[#0f2444]">{item.summary}</p>
+                    <p className="truncate text-xs text-slate-500">
+                      Oleh {item.actorName} · {item.entityType.replace('_', ' ')}
+                    </p>
+                  </div>
+                </div>
+                <span className="shrink-0 text-xs font-semibold text-[#1d5fd1]">
+                  {formatRelativeTime(item.createdAt)}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

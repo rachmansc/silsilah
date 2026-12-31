@@ -1,0 +1,6 @@
+{
+  "name": "AkarKeluarga",
+  "description": "Aplikasi web silsilah keluarga interaktif, profil lintas generasi, dan manajemen arisan keluarga yang aman dan kolaboratif.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

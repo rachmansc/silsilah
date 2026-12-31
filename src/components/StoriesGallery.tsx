@@ -1,0 +1,318 @@
+import { useState } from 'react';
+import { BookHeart, FileText, Image as ImageIcon, Plus, Trash2, Upload, X } from 'lucide-react';
+import type { FamilyMember, FamilyStory, TreeRole } from '../types/domain.ts';
+
+interface StoriesGalleryProps {
+  role: TreeRole;
+  members: FamilyMember[];
+  stories: FamilyStory[];
+  onCreateStory: (payload: Record<string, unknown>) => Promise<void>;
+  onDeleteStory: (storyId: number) => Promise<void>;
+}
+
+export function StoriesGallery({
+  role,
+  members,
+  stories,
+  onCreateStory,
+  onDeleteStory,
+}: StoriesGalleryProps) {
+  const canEdit = role !== 'viewer';
+  const memberNameById = new Map(members.map((m) => [m.id, m.fullName]));
+
+  const [filterType, setFilterType] = useState<'all' | 'story' | 'photo' | 'document'>('all');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [form, setForm] = useState({
+    title: '',
+    content: '',
+    memberId: '',
+    eventDate: '',
+    mediaType: 'story' as 'story' | 'photo' | 'document',
+    mediaUrl: '',
+    mediaCaption: '',
+    privacyLevel: 'family',
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const visibleStories = stories.filter((s) => filterType === 'all' || s.mediaType === filterType);
+
+  const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/') || file.size > 900_000) {
+      setError('Gunakan gambar JPG/PNG/WebP maksimal 900 KB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setForm((prev) => ({ ...prev, mediaUrl: reader.result as string }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      await onCreateStory({
+        ...form,
+        memberId: form.memberId ? Number(form.memberId) : null,
+      });
+      setModalOpen(false);
+      setForm({
+        title: '',
+        content: '',
+        memberId: '',
+        eventDate: '',
+        mediaType: 'story',
+        mediaUrl: '',
+        mediaCaption: '',
+        privacyLevel: 'family',
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan kenangan.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col gap-3 rounded-3xl bg-white p-4 sm:p-5 border border-blue-100 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-1 rounded-xl bg-[#edf4ff] p-1">
+          {(
+            [
+              ['all', 'Semua'],
+              ['story', 'Cerita'],
+              ['photo', 'Foto'],
+              ['document', 'Dokumen'],
+            ] as const
+          ).map(([val, label]) => (
+            <button
+              key={val}
+              type="button"
+              onClick={() => setFilterType(val)}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-bold cursor-pointer ${
+                filterType === val ? 'bg-white text-[#143466] shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {canEdit && (
+          <button
+            type="button"
+            onClick={() => setModalOpen(true)}
+            className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#1d5fd1] px-4 text-xs font-bold text-white hover:bg-[#174eb0] cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="h-4 w-4" />
+            Tambah Cerita / Media
+          </button>
+        )}
+      </div>
+
+      {visibleStories.length === 0 ? (
+        <div className="rounded-3xl bg-white p-10 text-center border border-blue-100 space-y-2">
+          <BookHeart className="mx-auto h-8 w-8 text-[#1d5fd1]" />
+          <p className="text-sm font-bold text-[#0f2444]">Belum ada cerita atau galeri</p>
+          <p className="text-xs text-slate-500">
+            Abadikan kenangan reuni, foto keluarga lama, atau dokumen sejarah keluarga di sini.
+          </p>
+        </div>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          {visibleStories.map((st) => (
+            <article
+              key={st.id}
+              className="flex flex-col overflow-hidden rounded-3xl bg-white border border-blue-100 shadow-xs"
+            >
+              {st.mediaUrl && (
+                <div className="relative aspect-[16/9] w-full bg-[#e6f0ff]">
+                  <img
+                    src={st.mediaUrl}
+                    alt={st.mediaCaption || st.title}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+              )}
+              <div className="flex flex-1 flex-col p-5 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-semibold text-[#1d5fd1]">
+                      {st.mediaType === 'photo'
+                        ? 'Foto Keluarga'
+                        : st.mediaType === 'document'
+                          ? 'Dokumen Sejarah'
+                          : 'Cerita Keluarga'}
+                      {st.eventDate ? ` · ${st.eventDate}` : ''}
+                      {st.memberId && memberNameById.has(st.memberId)
+                        ? ` · ${memberNameById.get(st.memberId)}`
+                        : ''}
+                    </p>
+                    <h3 className="mt-0.5 text-base font-extrabold text-[#0f2444]">{st.title}</h3>
+                  </div>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteStory(st.id)}
+                      aria-label="Hapus cerita"
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+                {st.content && (
+                  <p className="text-sm leading-relaxed text-slate-600 whitespace-pre-line">
+                    {st.content}
+                  </p>
+                )}
+                {st.mediaCaption && (
+                  <p className="text-xs italic text-slate-500">{st.mediaCaption}</p>
+                )}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {modalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a1933]/50 p-4 backdrop-blur-xs"
+          onClick={() => setModalOpen(false)}
+        >
+          <form
+            onSubmit={handleSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-blue-100 pb-3">
+              <h3 className="text-base font-extrabold text-[#0f2444]">
+                Tambah Cerita, Foto, atau Dokumen
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-600 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {error && (
+              <div className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs text-red-700">{error}</div>
+            )}
+
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#edf4ff] p-1">
+              {(
+                [
+                  ['story', 'Cerita', BookHeart],
+                  ['photo', 'Foto', ImageIcon],
+                  ['document', 'Dokumen', FileText],
+                ] as const
+              ).map(([type, label, Icon]) => (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => setForm({ ...form, mediaType: type })}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold cursor-pointer ${
+                    form.mediaType === type
+                      ? 'bg-white text-[#143466] shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <input
+              required
+              value={form.title}
+              onChange={(e) => setForm({ ...form, title: e.target.value })}
+              placeholder="Judul cerita atau dokumen *"
+              className="h-10 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-sm"
+            />
+
+            <div className="grid grid-cols-2 gap-3">
+              <select
+                value={form.memberId}
+                onChange={(e) => setForm({ ...form, memberId: e.target.value })}
+                className="h-10 rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-xs"
+              >
+                <option value="">Umum (Seluruh Pohon)</option>
+                {members
+                  .filter((m) => !m.archivedAt)
+                  .map((m) => (
+                    <option key={m.id} value={String(m.id)}>
+                      {m.fullName}
+                    </option>
+                  ))}
+              </select>
+              <input
+                type="date"
+                value={form.eventDate}
+                onChange={(e) => setForm({ ...form, eventDate: e.target.value })}
+                className="h-10 rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-xs"
+              />
+            </div>
+
+            <textarea
+              rows={4}
+              value={form.content}
+              onChange={(e) => setForm({ ...form, content: e.target.value })}
+              placeholder="Tuliskan cerita, latar belakang, atau keterangan dokumen..."
+              className="w-full rounded-xl border border-blue-100 bg-[#f8fbff] p-3 text-sm"
+            />
+
+            <div className="space-y-2">
+              <label className="inline-flex items-center gap-2 rounded-xl bg-[#edf4ff] px-3.5 py-2 text-xs font-bold text-[#143466] cursor-pointer">
+                <Upload className="h-3.5 w-3.5" />
+                Lampirkan Gambar (Opsional)
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleUpload}
+                  className="hidden"
+                />
+              </label>
+              {form.mediaUrl && (
+                <input
+                  value={form.mediaCaption}
+                  onChange={(e) => setForm({ ...form, mediaCaption: e.target.value })}
+                  placeholder="Keterangan / caption foto..."
+                  className="h-9 w-full rounded-xl border border-blue-100 bg-[#f8fbff] px-3 text-xs"
+                />
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-bold text-slate-700 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-xl bg-[#1d5fd1] px-5 py-2.5 text-sm font-bold text-white cursor-pointer disabled:opacity-60"
+              >
+                {saving ? 'Menyimpan...' : 'Simpan'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
